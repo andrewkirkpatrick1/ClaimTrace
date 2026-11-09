@@ -1,0 +1,20 @@
+# Sample articles used while building Milestone 2.
+# One url per line. Blank lines and lines starting with # are ignored.
+# Run them with: npm run demo
+
+# Live blogs
+https://abcnews.com/US/live-updates/hurricane-isaias-updates-isaias-strengthens-category-3/?id=137128637
+https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm
+https://www.nbcnews.com/weather/hurricanes/live-blog/live-updates-isaias-continues-path-inland-post-tropical-cyclone-making-rcna602617
+
+# Regular articles
+https://www.foxnews.com/media/california-city-backs-down-20k-daily-fine-threat-pastor-food-pantry-outpouring-support
+https://apnews.com/article/russia-ukraine-war-trump-putin-diesel-228ccf74b2848c1ff0ac23f038b37512
+https://www.cbsnews.com/news/republican-opposition-livestream-fort-hood-shooter-execution/
+https://www.reuters.com/business/energy/ukraine-accuses-russia-violating-trumps-energy-ceasefire-eu-imposes-new-2026-10-12/
+https://www.wsj.com/world/middle-east/iran-backed-militants-are-tightening-the-screws-on-saudi-arabias-crown-prince-e7b9e789
+https://www.buzzfeed.com/leylamohammed/jenna-ortega-different-look-has-fans-talking
+https://www.businessinsider.com/katie-zacharia-lawyer-bar-complaint-california-white-house-press-secretary-2026-10
+
+# Not a real article (should report "no article body found")
+https://www.fakeurl.com/news/fake-news

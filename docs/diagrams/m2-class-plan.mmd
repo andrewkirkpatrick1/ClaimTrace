@@ -1,0 +1,109 @@
+---
+title: ClaimTrace - Milestone 2 - Keep only content links
+---
+classDiagram
+    direction LR
+
+    class ExtractorScript {
+        +run(articleUrl: String)
+    }
+
+    class HttpClient {
+        +userAgent: String
+        +timeoutSeconds: Number
+        +fetch(url: String) FetchResult
+    }
+
+    class FetchResult {
+        +requestedUrl: String
+        +finalUrl: String
+        +statusCode: Number
+        +contentType: String
+        +html: String
+        +error: String
+        +succeeded() Boolean
+    }
+
+    class HtmlParser {
+        +parse(html: String) Document
+    }
+
+    class Document {
+        +baseTag: String
+        +query(cssSelector: String) List~Element~
+    }
+
+    class Element {
+        +tagName: String
+        +attributes: Map
+        +text: String
+        +parent: Element
+        +findAnchors() List~Element~
+        +isInside(region: Element) Boolean
+    }
+
+    class ContentAreaFinder {
+        +bodySelectors: List~String~
+        +excludedSelectors: List~String~
+        +findBody(doc: Document) BodySearchResult
+        +isExcluded(link: Element) Boolean
+    }
+
+    class BodySearchResult {
+        +body: Element
+        +usedFallback: Boolean
+    }
+
+    class UrlResolver {
+        +baseUrl: String
+        +resolve(href: String) String
+        +isFollowable(absoluteUrl: String) Boolean
+        +isSamePage(absoluteUrl: String) Boolean
+    }
+
+    class SentenceExtractor {
+        +sentenceAround(linkText: String, paragraph: String) String
+    }
+
+    class ContentLink {
+        +absoluteUrl: String
+        +linkText: String
+        +contextSentence: String
+    }
+
+    class ExtractionResult {
+        +pageUrl: String
+        +links: List~ContentLink~
+        +skippedCount: Number
+        +usedFallback: Boolean
+        +addLink(link: ContentLink)
+        +hasUrl(absoluteUrl: String) Boolean
+    }
+
+    class ConsolePrinter {
+        +printLinks(result: ExtractionResult)
+        +printSummary(result: ExtractionResult)
+        +printFetchError(result: FetchResult)
+    }
+
+    ExtractorScript --> HttpClient : uses
+    ExtractorScript --> HtmlParser : uses
+    ExtractorScript --> ContentAreaFinder : uses
+    ExtractorScript --> UrlResolver : uses
+    ExtractorScript --> SentenceExtractor : uses
+    ExtractorScript --> ConsolePrinter : uses
+    ExtractorScript ..> ExtractionResult : creates
+
+    HttpClient ..> FetchResult : returns
+    HtmlParser ..> Document : returns
+    Document "1" *-- "many" Element : contains
+    Element "0..1" <-- "many" Element : parent
+    ContentAreaFinder ..> BodySearchResult : returns
+    BodySearchResult --> Element : body
+    UrlResolver ..> FetchResult : base from finalUrl
+    ExtractionResult "1" *-- "0..many" ContentLink : holds
+    ConsolePrinter ..> ExtractionResult : reads
+    ConsolePrinter ..> FetchResult : reads errors
+
+    note for ContentAreaFinder "Selectors are YOUR open decision.\nStudy 5 news sites before choosing."
+    note for ContentLink "Only links to other pages.\nmailto, javascript, in-page anchors\nand duplicates are skipped."

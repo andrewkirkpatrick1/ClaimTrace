@@ -1,0 +1,10 @@
+# Dependencies
+node_modules/
+
+# Dev html cache (npm run cache:clear empties it)
+.cache/
+
+# Local backups and OS files
+_pre-cleanup-backup.zip
+.DS_Store
+*.log

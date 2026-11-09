@@ -1,0 +1,165 @@
+# ClaimTrace
+
+ClaimTrace follows the links an article cites to show where its claims come from.
+
+Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
+
+> **Status: Milestone 2 of 10.** ClaimTrace is currently a command-line tool that reads one article at a time and lists its source links. Crawling, storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+
+## What it does today
+
+For each article URL, ClaimTrace:
+
+1. Downloads the page
+2. Reads its title, site, author and publication date, and records where the date came from
+3. Finds the article body, including on live blogs
+4. Lists the links inside the body, each with its link text and the sentence around it
+5. Skips everything that isn't a source (menus, share buttons, "get the app" links, topic pages, links back to the same page, duplicates) and reports how many links it skipped and why
+
+Example output:
+
+```
+====================================================================================================
+https://www.nbcnews.com/weather/hurricanes/live-blog/live-updates-isaias-continues-path-inland-...
+====================================================================================================
+Title:     At least 4 dead as Isaias moves inland
+Site:      NBC News
+Author:    NBC News
+Published: 2026-10-10T09:41:27.747Z  (from schema:datePublished)
+Body:      found by schema, 27,997 characters
+Links:     Kept 8 of 9 links (skipped 1: 1 duplicate)
+
+  3. NBC South Florida  [external]
+     https://www.nbcmiami.com/news/local/crying-and-carrying-on-stepson-speaks-after-woman-...
+     "Family said the woman died as she was lying next to the father at the location, NBC South
+     Florida reported."
+```
+
+## Getting started
+
+Requires [Node.js](https://nodejs.org) 20 or newer.
+
+```bash
+npm install
+
+# One or more articles
+npm start -- https://www.example.com/news/some-article
+
+# Urls from a file (one per line, # for comments)
+npm start -- --file examples/articles.txt
+
+# The sample articles used while building Milestone 2, using the dev cache
+npm run demo
+```
+
+### Dev cache
+
+Re-running the same articles while developing doesn't need to download them every time. With `--cache`, pages are saved to `.cache/html/` (git-ignored) and reused on later runs.
+
+```bash
+npm start -- --cache https://www.example.com/news/some-article
+npm run cache:clear   # empty the cache
+```
+
+The cache is a development convenience only. It's off by default and lives in one module (`src/fetch/htmlCache.js`), so it can be removed without touching the rest of the pipeline.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Article URL] --> B[fetch<br/>httpClient / htmlCache]
+    B --> C[parseHtml]
+    C --> D[extractMetadata<br/>title, site, author, date]
+    C --> E[findBody<br/>article text + container]
+    E --> F[findSources<br/>content links + context]
+    D --> G[consolePrinter]
+    F --> G
+```
+
+**Finding the article body** (`src/extract/findBody.js`)
+
+1. Most news sites describe the article in [schema.org](https://schema.org) JSON-LD, including the full text (`articleBody`). Live blogs keep each post's text in `liveBlogUpdate`, so those are collected too.
+2. The paragraphs on the page that match that text show where the article is. The body container is the deepest element holding at least 80% of them. That's a single body `div` on a normal article, or the wrapper around all posts on a live blog.
+3. Pages with no schema text fall back to the page's long paragraphs that aren't in menus, footers or sidebars and aren't mostly links.
+
+**Picking source links** (`src/extract/findSources.js`)
+
+Only links inside paragraphs (`p a[href]`) within the body container are considered. Each one is turned into a full URL, cleaned of `#fragments` and `utm_` tracking parameters, and skipped if it:
+
+| Reason | Example |
+|---|---|
+| `noText` | an icon or image link |
+| `promo` | ALL-CAPS "CLICK HERE TO GET THE APP" |
+| `excludedArea` | inside a nav, footer, share bar or related-stories box |
+| `notWebPage` | `mailto:`, `javascript:`, `tel:` |
+| `samePage` | a link back to the article itself |
+| `excludedUrl` | share buttons, app downloads, `/category/`, `/tag/`, `/author/` pages |
+| `duplicate` | a URL already kept earlier in the article |
+
+The context sentence is the sentence in the link's paragraph that contains the link text, without breaking on abbreviations like "Sept." or "Rep.".
+
+**Reading metadata** (`src/extract/metadata.js`)
+
+Each value comes from the first place that has it, and the title and date record which one that was:
+
+- **Title:** schema headline, `og:title`, `twitter:title`, first `<h1>`, `<title>`
+- **Date:** schema `datePublished`, then common published-time meta tags
+- **Site:** schema publisher, `og:site_name`, then the domain
+- **Author:** schema author(s), then `meta[name="author"]`
+
+## Project layout
+
+```
+src/
+├── cli.js                 entry point: reads urls, runs the pipeline, prints results
+├── article.js             the article object
+├── fetch/
+│   ├── httpClient.js      downloads a page (fetch result: final url, status, html, error)
+│   ├── htmlCache.js       dev-only cache in .cache/html (--cache)
+│   └── urlToFilename.js   turns a url into a safe cache file name
+├── extract/
+│   ├── parseHtml.js       html string -> cheerio document
+│   ├── jsonLd.js          reads schema.org JSON-LD from a page
+│   ├── metadata.js        title, site, author, date
+│   ├── findBody.js        article text and its container element
+│   ├── findSources.js     content links with link text and context sentence
+│   ├── resolveUrl.js      relative href -> absolute url
+│   └── text.js            shared text helpers
+└── output/
+    └── consolePrinter.js  readable terminal output
+docs/diagrams/             Milestone 2 class and sequence diagrams (Mermaid)
+examples/articles.txt      sample articles
+```
+
+## Known limitations
+
+- **A link is not an endorsement.** A page may link to something in order to dispute it. ClaimTrace only records that one page links to another.
+- **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
+- **Some sites block automated requests,** and those pages are reported as failed rather than skipped silently.
+- **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
+- **No politeness rules yet.** There's no request timeout, robots.txt check or delay between requests. These arrive with the crawler in Milestone 3.
+
+## Roadmap
+
+ClaimTrace v1 is built in ten milestones, each ending in something that can be run and checked.
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Fetch and read one page: title, date and links | ✅ Done |
+| 2 | Keep only content links, with link text and sentence | ✅ Done |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | Next |
+| 4 | Save results to a database | Planned |
+| 5 | API: start an investigation, get its graph as JSON | Planned |
+| 6 | Draw an interactive graph from sample data | Planned |
+| 7 | Connect front end and back end, with live progress | Planned |
+| 8 | Inspect panel, link context, "earliest found" marker | Planned |
+| 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned |
+| 10 | Deploy with demo investigations | Planned |
+
+**When v1 is done**, a user pastes an article URL, picks a depth of 1 or 2, and sees an interactive graph of the pages it links to, ordered by publication date. Clicking a page shows its title, site, date (or "unknown") and a link to its Wayback Machine history. Clicking an arrow shows the link text and the sentence around it. The oldest dated page is marked "earliest found", never "origin", because the trail only reaches pages that are still online and linked.
+
+**Later versions** each add back one hard problem v1 sets aside:
+
+- **v2:** typing a claim instead of a URL, checking dates against the Wayback Machine, a timeline view
+- **v3:** finding pages that repeat a claim without linking to anything
+- **v4:** labeling links as supporting or disputing a claim, with the evidence shown
