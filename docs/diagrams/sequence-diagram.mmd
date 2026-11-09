@@ -1,0 +1,62 @@
+---
+title: ClaimTrace - processing one article (Milestone 2)
+---
+sequenceDiagram
+    autonumber
+
+    actor Dev as You (terminal)
+    participant CLI as cli.js
+    participant Fetch as httpClient / htmlCache
+    participant Site as Article website
+    participant Parse as parseHtml
+    participant Body as findBody
+    participant Meta as extractMetadata
+    participant Sources as findSources
+    participant Out as consolePrinter
+
+    Dev->>CLI: npm start -- [--cache] <urls> / --file <file>
+    CLI->>CLI: read options and url list
+
+    loop each url, one at a time
+        alt --cache and page already saved
+            CLI->>Fetch: getCachedHtml(url)
+            Fetch-->>CLI: FetchResult from .cache/html (fromCache)
+        else not cached (or no --cache)
+            CLI->>Fetch: fetchHtml(url) / getCachedHtml(url)
+            Fetch->>Site: GET url (User-Agent: ClaimTraceBot/x.y.z)
+            Site-->>Fetch: response (follows redirects)
+            Fetch-->>CLI: FetchResult (finalUrl, status, html or error)
+            Note over Fetch: with --cache, a successful page is<br/>saved to .cache/html with a .json info file
+        end
+
+        alt fetch failed
+            CLI->>Out: printError(url, error)
+        else got html
+            CLI->>Parse: parseHtml(html)
+            Parse-->>CLI: doc (cheerio)
+
+            CLI->>Body: findBody(doc)
+            Note over Body: 1. schema articleBody + liveBlogUpdate text<br/>-> element holding 80% of matching paragraphs<br/>2. no schema: long, non-menu paragraphs
+            Body-->>CLI: { text, element, method } or null
+
+            alt no body found
+                CLI->>Out: printError(finalUrl, "no article body found")
+            else body found
+                CLI->>Meta: extractMetadata(doc, finalUrl)
+                Meta-->>CLI: title, site, author, date (+ where each came from)
+
+                CLI->>Sources: findSources(doc, body.element, finalUrl)
+                loop each <a> inside a <p> in the body
+                    Sources->>Sources: skip if no text, promo, excluded area,<br/>not a web page, same page, excluded url, duplicate
+                    Sources->>Sources: otherwise resolve url, pick context sentence
+                end
+                Sources-->>CLI: { links, summary }
+
+                CLI->>CLI: createArticle(finalUrl, metadata, body.text, links)
+                CLI->>Out: printArticle(article, body, summary)
+            end
+        end
+    end
+
+    CLI->>Out: printTotals(results)
+    Out-->>Dev: readable report + "Done: X of Y articles, Z links"

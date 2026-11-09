@@ -1,4 +1,7 @@
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+import { USER_AGENT } from './userAgent.js'
+
+// Ask for html first; sites that serve several formats send the right one
+const ACCEPT = 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5'
 
 /*************************************************************
 fetchHtml(url)
@@ -13,7 +16,7 @@ export async function fetchHtml (url) {
 
   let response = null
   try {
-    response = await fetch(url, { headers: { 'User-Agent': USER_AGENT } })
+    response = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: ACCEPT } })
   } catch (error) {
     // no response exists here, so there is no status code
     result.error = `Fetch failed: ${error.message}`

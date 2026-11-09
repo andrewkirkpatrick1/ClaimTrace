@@ -1,0 +1,153 @@
+---
+title: ClaimTrace - module structure (Milestone 2)
+---
+classDiagram
+    direction TB
+
+    class cli["cli.js"] {
+        <<entry point>>
+        -main()
+        -processArticle(url, getHtml) Article | null
+        -readUrlFile(filePath) String[]
+    }
+
+    namespace fetch {
+        class httpClient["httpClient.js"] {
+            <<module>>
+            +fetchHtml(url) Promise~FetchResult~
+            +createFetchResult(url) FetchResult
+        }
+        class userAgent["userAgent.js"] {
+            <<module>>
+            +BOT_NAME: String
+            +USER_AGENT: String
+        }
+        class htmlCache["htmlCache.js"] {
+            <<dev only, --cache>>
+            +getCachedHtml(url) Promise~FetchResult~
+        }
+        class urlToFilename["urlToFilename.js"] {
+            <<module>>
+            +urlToFilename(url) FilenameResult
+        }
+    }
+
+    namespace extract {
+        class parseHtml["parseHtml.js"] {
+            <<module>>
+            +parseHtml(html) CheerioAPI
+        }
+        class metadata["metadata.js"] {
+            <<module>>
+            +extractMetadata(doc, pageUrl) Metadata
+        }
+        class findBody["findBody.js"] {
+            <<module>>
+            +findBody(doc) BodyResult | null
+        }
+        class findSources["findSources.js"] {
+            <<module>>
+            +findSources(doc, container, finalUrl) SourcesResult
+            +formatSummary(summary) String
+        }
+        class jsonLd["jsonLd.js"] {
+            <<module>>
+            +getJsonLdNodes(doc) Object[]
+            +hasType(node, types) Boolean
+        }
+        class resolveUrl["resolveUrl.js"] {
+            <<module>>
+            +resolveUrl(href, baseUrl) String | null
+        }
+        class text["text.js"] {
+            <<module>>
+            +cleanText(text) String
+        }
+    }
+
+    class consolePrinter["output/consolePrinter.js"] {
+        <<module>>
+        +printArticle(article, body, summary)
+        +printError(url, message)
+        +printTotals(results)
+    }
+
+    class article["article.js"] {
+        <<module>>
+        +createArticle(url, metadata, body, links) Article
+    }
+
+    class FetchResult {
+        <<object>>
+        requestedUrl: String
+        finalUrl: String
+        statusCode: Number
+        contentType: String
+        html: String
+        fromCache: Boolean
+        error: String | null
+    }
+
+    class BodyResult {
+        <<object>>
+        text: String
+        element: Cheerio | null
+        method: 'schema' | 'paragraphs'
+    }
+
+    class Article {
+        <<object>>
+        url: String
+        title: String
+        titleSource: String
+        siteName: String
+        author: String
+        date: ISO String
+        dateSource: String
+        body: String
+        links: SourceLink[]
+    }
+
+    class SourceLink {
+        <<object>>
+        absoluteUrl: String
+        linkText: String
+        contextSentence: String
+        isInternal: Boolean
+    }
+
+    class SourcesSummary {
+        <<object>>
+        found: Number
+        kept: Number
+        skipped: Number
+        skippedBy: Map~reason, count~
+    }
+
+    cli ..> httpClient : fetchHtml
+    cli ..> htmlCache : getCachedHtml (--cache)
+    cli ..> parseHtml
+    cli ..> metadata
+    cli ..> findBody
+    cli ..> findSources
+    cli ..> article
+    cli ..> consolePrinter
+
+    httpClient ..> userAgent
+    httpClient ..> FetchResult : returns
+    htmlCache ..> httpClient : on cache miss
+    htmlCache ..> urlToFilename
+
+    metadata ..> jsonLd
+    findBody ..> jsonLd
+    findBody ..> BodyResult : returns
+    findSources ..> resolveUrl
+    findSources ..> SourceLink : creates
+    findSources ..> SourcesSummary : returns
+    metadata ..> text
+    findBody ..> text
+    findSources ..> text
+
+    article ..> Article : creates
+    Article "1" *-- "0..*" SourceLink : links
+    consolePrinter ..> findSources : formatSummary

@@ -76,6 +76,8 @@ flowchart LR
     F --> G
 ```
 
+Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one article](docs/diagrams/sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
+
 **Finding the article body** (`src/extract/findBody.js`)
 
 1. Most news sites describe the article in [schema.org](https://schema.org) JSON-LD, including the full text (`articleBody`). Live blogs keep each post's text in `liveBlogUpdate`, so those are collected too.
@@ -107,6 +109,16 @@ Each value comes from the first place that has it, and the title and date record
 - **Site:** schema publisher, `og:site_name`, then the domain
 - **Author:** schema author(s), then `meta[name="author"]`
 
+### Crawler identity
+
+ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
+
+```
+User-Agent: ClaimTraceBot/0.2.0 (+https://github.com/<you>/claimtrace)
+```
+
+The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. This is the name robots.txt rules will be matched against in Milestone 3. The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
+
 ## Project layout
 
 ```
@@ -115,6 +127,7 @@ src/
 ├── article.js             the article object
 ├── fetch/
 │   ├── httpClient.js      downloads a page (fetch result: final url, status, html, error)
+│   ├── userAgent.js       the crawler's identity (ClaimTraceBot/<version>)
 │   ├── htmlCache.js       dev-only cache in .cache/html (--cache)
 │   └── urlToFilename.js   turns a url into a safe cache file name
 ├── extract/
@@ -127,7 +140,7 @@ src/
 │   └── text.js            shared text helpers
 └── output/
     └── consolePrinter.js  readable terminal output
-docs/diagrams/             Milestone 2 class and sequence diagrams (Mermaid)
+docs/diagrams/             class and sequence diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
 ```
 
@@ -135,7 +148,7 @@ examples/articles.txt      sample articles
 
 - **A link is not an endorsement.** A page may link to something in order to dispute it. ClaimTrace only records that one page links to another.
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
-- **Some sites block automated requests,** and those pages are reported as failed rather than skipped silently.
+- **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
 - **No politeness rules yet.** There's no request timeout, robots.txt check or delay between requests. These arrive with the crawler in Milestone 3.
 
