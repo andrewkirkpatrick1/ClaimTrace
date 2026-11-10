@@ -82,16 +82,20 @@ The cache tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR`), so your own
 
 ```mermaid
 flowchart LR
-    A[Article URL] --> B[fetch<br/>httpClient / htmlCache]
-    B --> C[parseHtml]
-    C --> D[extractMetadata<br/>title, site, author, date]
-    C --> E[findBody<br/>article text + container]
-    E --> F[findSources<br/>content links + context]
-    D --> G[consolePrinter]
-    F --> G
+    A[Article URL] --> P
+    subgraph P[processPage]
+        B[fetch<br/>httpClient / htmlCache] --> C[parseHtml]
+        C --> D[extractMetadata<br/>title, site, author, date]
+        C --> E[findBody<br/>article text + container]
+        E --> F[findSources<br/>content links + context]
+    end
+    P --> R["Page + Links<br/>(models/)"]
+    R --> G[consolePrinter]
 ```
 
-Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one article](docs/diagrams/sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
+`processPage` turns one url into a **Page** (with a `fetchStatus` of `ok`, `noArticle` or `failed`) and its **Links**. It only returns data and never throws, so the same function will drive the crawler in Milestone 3.
+
+Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
 
 **Finding the article body** (`src/extract/findBody.js`)
 
@@ -129,7 +133,7 @@ Each value comes from the first place that has it, and the title and date record
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.2.0 (+https://github.com/<you>/claimtrace)
+User-Agent: ClaimTraceBot/0.2.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
 The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. This is the name robots.txt rules will be matched against in Milestone 3. The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
@@ -138,8 +142,13 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 
 ```
 src/
-├── cli.js                 entry point: reads urls, runs the pipeline, prints results
-├── article.js             the article object
+├── cli.js                 entry point: reads urls, runs each through processPage, prints results
+├── pipeline/
+│   └── processPage.js     fetch -> parse -> metadata -> body -> links for one url (returns data, never throws)
+├── models/
+│   ├── investigation.js   one crawl: start url, depth, page cap, status, times
+│   ├── page.js            one page (graph node) and its fetch status
+│   └── link.js            one page linking to another (graph edge)
 ├── fetch/
 │   ├── httpClient.js      downloads a page (fetch result: final url, status, html, error)
 │   ├── userAgent.js       the crawler's identity (ClaimTraceBot/<version>)
@@ -151,8 +160,10 @@ src/
 │   ├── metadata.js        title, site, author, date
 │   ├── findBody.js        article text and its container element
 │   ├── findSources.js     content links with link text and context sentence
-│   ├── resolveUrl.js      relative href -> absolute url
 │   └── text.js            shared text helpers
+├── url/
+│   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
+│   └── resolveUrl.js      relative href -> absolute url
 └── output/
     └── consolePrinter.js  readable terminal output
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)

@@ -1,0 +1,81 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createPage, FETCH_STATUS } from '../../src/models/page.js'
+import { createLink } from '../../src/models/link.js'
+import { createInvestigation, finishInvestigation, INVESTIGATION_STATUS } from '../../src/models/investigation.js'
+
+test('createPage fills in metadata and defaults missing values to null', () => {
+  const page = createPage({
+    url: 'https://www.example.com/a',
+    fetchStatus: FETCH_STATUS.OK,
+    statusCode: 200,
+    metadata: { title: 'A story', date: '2026-01-01T00:00:00.000Z', dateSource: 'schema:datePublished' }
+  })
+
+  assert.deepEqual(page, {
+    url: 'https://www.example.com/a',
+    requestedUrl: 'https://www.example.com/a', // same as url when there was no redirect
+    depth: 0,
+    fetchStatus: 'ok',
+    statusCode: 200,
+    error: null,
+    title: 'A story',
+    titleSource: null,
+    siteName: null,
+    author: null,
+    date: '2026-01-01T00:00:00.000Z',
+    dateSource: 'schema:datePublished'
+  })
+})
+
+test('createPage keeps the requested url when it differs after a redirect', () => {
+  const page = createPage({ url: 'https://new.example/a', requestedUrl: 'https://old.example/a', depth: 2, fetchStatus: FETCH_STATUS.FAILED, error: 'boom' })
+  assert.equal(page.requestedUrl, 'https://old.example/a')
+  assert.equal(page.depth, 2)
+  assert.equal(page.error, 'boom')
+})
+
+test('FETCH_STATUS values can\'t be changed by accident', () => {
+  assert.ok(Object.isFrozen(FETCH_STATUS))
+  assert.deepEqual(Object.values(FETCH_STATUS), ['ok', 'noArticle', 'failed'])
+})
+
+test('createLink records source, target, text, sentence and same-site flag', () => {
+  assert.deepEqual(createLink('https://a.example/1', 'https://b.example/2', 'a source', 'It said so, a source shows.', false), {
+    source: 'https://a.example/1',
+    target: 'https://b.example/2',
+    linkText: 'a source',
+    contextSentence: 'It said so, a source shows.',
+    isInternal: false
+  })
+})
+
+test('createInvestigation starts running with no finish time', () => {
+  const investigation = createInvestigation({
+    startUrl: 'https://www.example.com/a',
+    maxDepth: 2,
+    maxPages: 25,
+    now: new Date('2026-11-10T12:00:00Z')
+  })
+
+  assert.deepEqual(investigation, {
+    startUrl: 'https://www.example.com/a',
+    maxDepth: 2,
+    maxPages: 25,
+    status: 'running',
+    startedAt: '2026-11-10T12:00:00.000Z',
+    finishedAt: null
+  })
+})
+
+test('finishInvestigation returns a finished copy and leaves the original alone', () => {
+  const running = createInvestigation({ startUrl: 'https://a.example', maxDepth: 1, maxPages: 10, now: new Date('2026-11-10T12:00:00Z') })
+
+  const done = finishInvestigation(running, undefined, new Date('2026-11-10T12:01:00Z'))
+  assert.equal(done.status, INVESTIGATION_STATUS.DONE)
+  assert.equal(done.finishedAt, '2026-11-10T12:01:00.000Z')
+  assert.equal(running.status, 'running', 'original not changed')
+
+  const failed = finishInvestigation(running, INVESTIGATION_STATUS.FAILED)
+  assert.equal(failed.status, 'failed')
+})

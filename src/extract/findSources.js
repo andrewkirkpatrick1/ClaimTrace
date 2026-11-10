@@ -1,5 +1,6 @@
-import { resolveUrl } from './resolveUrl.js'
+import { resolveUrl } from '../url/resolveUrl.js'
 import { cleanText } from './text.js'
+import { createLink } from '../models/link.js'
 
 // Areas of a page whose links are never sources (menus, share bars, related stories, etc.)
 const EXCLUDED_AREAS = [
@@ -26,7 +27,7 @@ Functionality: Finds the links inside the article's paragraphs,
 
 IN: cheerio obj, article container (cheerio selection or null), final url of the page
 OUT: { links, summary }
-  links   - array of link objs { absoluteUrl, linkText, contextSentence, isInternal }
+  links   - array of Link objs (see models/link.js), with finalUrl as the source
   summary - { found, kept, skipped, skippedBy: { reason: count } }
 *************************************************************/
 export function findSources (doc, container, finalUrl) {
@@ -61,7 +62,8 @@ export function findSources (doc, container, finalUrl) {
 
     const paragraphText = cleanText($el.closest('p').text())
 
-    links.push(makeLink(
+    links.push(createLink(
+      finalUrl,
       url.href,
       linkText,
       findContextSentence(paragraphText, linkText),
@@ -187,13 +189,4 @@ function splitSentences (text) {
     }
   }
   return sentences
-}
-
-function makeLink (absoluteUrl, linkText, contextSentence, isInternal) {
-  return {
-    absoluteUrl,
-    linkText,
-    contextSentence,
-    isInternal
-  }
 }

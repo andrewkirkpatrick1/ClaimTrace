@@ -21,18 +21,19 @@ function sourcesIn (html, pageUrl = ARTICLE_URL) {
 test('keeps only the real source links, in page order', () => {
   const { links } = articleSources()
 
-  assert.deepEqual(links.map(link => link.absoluteUrl), [
+  assert.deepEqual(links.map(link => link.target), [
     'https://www.citygov.example/minutes/2026-09-23',
     'https://www.example.com/news/bridge-report', // relative link resolved, utm_ params removed
     'https://x.com/RepAnnSmith/status/123'
   ])
 })
 
-test('each link has its text, context sentence and whether it is on the same site', () => {
+test('each link records its source page, text, context sentence and whether it is on the same site', () => {
   const [minutes, report, post] = articleSources().links
 
   assert.deepEqual(minutes, {
-    absoluteUrl: 'https://www.citygov.example/minutes/2026-09-23',
+    source: ARTICLE_URL,
+    target: 'https://www.citygov.example/minutes/2026-09-23',
     linkText: 'according to meeting minutes',
     contextSentence: 'The city council voted 7-2 on Tuesday to approve a new bridge over the river, according to meeting minutes.',
     isInternal: false
@@ -69,7 +70,7 @@ test('summary counts every skipped link by reason', () => {
 
 test('only searches inside the container: header, aside and footer links are not even counted', () => {
   const { links } = articleSources()
-  const urls = links.map(link => link.absoluteUrl)
+  const urls = links.map(link => link.target)
 
   for (const outside of ['/politics', 'other-story', '/about', '/privacy']) {
     assert.ok(!urls.some(url => url.includes(outside)), `${outside} should not be found`)

@@ -2,12 +2,8 @@ import fs from 'fs/promises'
 import { parseArgs } from 'util'
 import { fetchHtml } from './fetch/httpClient.js'
 import { getCachedHtml } from './fetch/htmlCache.js'
-import { parseHtml } from './extract/parseHtml.js'
-import { extractMetadata } from './extract/metadata.js'
-import { findBody } from './extract/findBody.js'
-import { findSources } from './extract/findSources.js'
-import { createArticle } from './article.js'
-import { printArticle, printError, printTotals } from './output/consolePrinter.js'
+import { processPage } from './pipeline/processPage.js'
+import { printResult, printTotals } from './output/consolePrinter.js'
 
 const USAGE = `Usage:
   node src/cli.js [--cache] <url> [more urls...]
@@ -17,37 +13,6 @@ Options:
   --cache       Use the dev html cache in .cache/html (saves repeat downloads)
   -f, --file    Read urls from a text file (blank lines and # comments are ignored)
   -h, --help    Show this message`
-
-/*************************************************************
-processArticle(url, getHtml)
-Functionality: Runs one url through the pipeline:
-  fetch -> parse -> metadata -> find body -> find source links -> print
-
-IN: url, the function used to get html (fetchHtml or getCachedHtml)
-OUT: article obj, or null if the page couldn't be fetched or has no article
-*************************************************************/
-async function processArticle (url, getHtml) {
-  const fetchResult = await getHtml(url)
-  if (fetchResult.error !== null) {
-    printError(url, fetchResult.error)
-    return null
-  }
-
-  const doc = parseHtml(fetchResult.html)
-
-  const body = findBody(doc)
-  if (!body) {
-    printError(fetchResult.finalUrl, 'no article body found')
-    return null
-  }
-
-  const metadata = extractMetadata(doc, fetchResult.finalUrl)
-  const { links, summary } = findSources(doc, body.element, fetchResult.finalUrl)
-  const article = createArticle(fetchResult.finalUrl, metadata, body.text, links)
-
-  printArticle(article, body, summary)
-  return article
-}
 
 // Reads urls from a text file: one per line, skipping blank lines and # comments
 async function readUrlFile (filePath) {
@@ -103,7 +68,9 @@ async function main () {
   // One article at a time so each article's output stays together and in order
   const results = []
   for (const url of urls) {
-    results.push(await processArticle(url, getHtml))
+    const result = await processPage(url, { getHtml })
+    printResult(result)
+    results.push(result)
   }
   printTotals(results)
 }

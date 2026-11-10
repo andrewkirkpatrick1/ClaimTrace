@@ -1,5 +1,5 @@
 ---
-title: ClaimTrace - module structure (Milestone 2)
+title: ClaimTrace - module structure
 ---
 classDiagram
     direction TB
@@ -7,8 +7,12 @@ classDiagram
     class cli["cli.js"] {
         <<entry point>>
         -main()
-        -processArticle(url, getHtml) Article | null
         -readUrlFile(filePath) String[]
+    }
+
+    class processPage["pipeline/processPage.js"] {
+        <<module>>
+        +processPage(url, getHtml, depth) PageResult
     }
 
     namespace fetch {
@@ -47,7 +51,7 @@ classDiagram
         }
         class findSources["findSources.js"] {
             <<module>>
-            +findSources(doc, container, finalUrl) SourcesResult
+            +findSources(doc, container, finalUrl) links, summary
             +formatSummary(summary) String
         }
         class jsonLd["jsonLd.js"] {
@@ -55,99 +59,83 @@ classDiagram
             +getJsonLdNodes(doc) Object[]
             +hasType(node, types) Boolean
         }
-        class resolveUrl["resolveUrl.js"] {
-            <<module>>
-            +resolveUrl(href, baseUrl) String | null
-        }
         class text["text.js"] {
             <<module>>
             +cleanText(text) String
         }
     }
 
+    namespace url {
+        class normalizeUrl["normalizeUrl.js"] {
+            <<module>>
+            +normalizeUrl(url) String | null
+        }
+        class resolveUrl["resolveUrl.js"] {
+            <<module>>
+            +resolveUrl(href, baseUrl) String | null
+        }
+    }
+
+    namespace models {
+        class Page {
+            <<page.js>>
+            url, requestedUrl: String
+            depth: Number
+            fetchStatus: ok | noArticle | failed
+            statusCode: Number
+            error: String
+            title, titleSource: String
+            siteName, author: String
+            date, dateSource: String
+        }
+        class Link {
+            <<link.js>>
+            source: String
+            target: String
+            linkText: String
+            contextSentence: String
+            isInternal: Boolean
+        }
+        class Investigation {
+            <<investigation.js>>
+            startUrl: String
+            maxDepth, maxPages: Number
+            status: running | done | failed
+            startedAt, finishedAt: String
+        }
+    }
+
     class consolePrinter["output/consolePrinter.js"] {
         <<module>>
-        +printArticle(article, body, summary)
+        +printResult(result)
+        +printArticle(result)
         +printError(url, message)
         +printTotals(results)
     }
 
-    class article["article.js"] {
-        <<module>>
-        +createArticle(url, metadata, body, links) Article
-    }
-
-    class FetchResult {
-        <<object>>
-        requestedUrl: String
-        finalUrl: String
-        statusCode: Number
-        contentType: String
-        html: String
-        fromCache: Boolean
-        error: String | null
-    }
-
-    class BodyResult {
-        <<object>>
-        text: String
-        element: Cheerio | null
-        method: 'schema' | 'paragraphs'
-    }
-
-    class Article {
-        <<object>>
-        url: String
-        title: String
-        titleSource: String
-        siteName: String
-        author: String
-        date: ISO String
-        dateSource: String
-        body: String
-        links: SourceLink[]
-    }
-
-    class SourceLink {
-        <<object>>
-        absoluteUrl: String
-        linkText: String
-        contextSentence: String
-        isInternal: Boolean
-    }
-
-    class SourcesSummary {
-        <<object>>
-        found: Number
-        kept: Number
-        skipped: Number
-        skippedBy: Map~reason, count~
-    }
-
-    cli ..> httpClient : fetchHtml
+    cli ..> processPage : each url
     cli ..> htmlCache : getCachedHtml (--cache)
-    cli ..> parseHtml
-    cli ..> metadata
-    cli ..> findBody
-    cli ..> findSources
-    cli ..> article
+    cli ..> httpClient : fetchHtml
     cli ..> consolePrinter
 
+    processPage ..> parseHtml
+    processPage ..> metadata
+    processPage ..> findBody
+    processPage ..> findSources
+    processPage ..> Page : returns
+
     httpClient ..> userAgent
-    httpClient ..> FetchResult : returns
     htmlCache ..> httpClient : on cache miss
     htmlCache ..> urlToFilename
+    urlToFilename ..> normalizeUrl
 
     metadata ..> jsonLd
     findBody ..> jsonLd
-    findBody ..> BodyResult : returns
     findSources ..> resolveUrl
-    findSources ..> SourceLink : creates
-    findSources ..> SourcesSummary : returns
+    findSources ..> Link : creates
     metadata ..> text
     findBody ..> text
     findSources ..> text
 
-    article ..> Article : creates
-    Article "1" *-- "0..*" SourceLink : links
+    Page "1" <.. "0..*" Link : source
     consolePrinter ..> findSources : formatSummary

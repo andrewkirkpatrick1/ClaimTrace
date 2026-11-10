@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveUrl } from '../../src/extract/resolveUrl.js'
+import { resolveUrl } from '../../src/url/resolveUrl.js'
 
 const PAGE = 'https://www.example.com/news/story'
 

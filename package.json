@@ -2,6 +2,7 @@
   "name": "claimtrace",
   "version": "0.2.0",
   "description": "Follows the links an article cites to show where its claims come from.",
+  "homepage": "https://github.com/andrewkirkpatrick1/ClaimTrace",
   "private": true,
   "type": "module",
   "scripts": {
