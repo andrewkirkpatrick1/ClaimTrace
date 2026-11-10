@@ -63,6 +63,21 @@ npm run cache:clear   # empty the cache
 
 The cache is a development convenience only. It's off by default and lives in one module (`src/fetch/htmlCache.js`), so it can be removed without touching the rest of the pipeline.
 
+## Tests
+
+```bash
+npm test                 # run all tests
+npm run test:coverage    # with a coverage report
+```
+
+Tests use Node's built-in test runner (`node:test`), so there's nothing extra to install, and they never touch the internet:
+
+- **Extraction** (`tests/extract/`) runs against small hand-written pages in `tests/fixtures/`, modeled on real ones: a regular article with every kind of link that should be skipped, a live blog, a page with no schema, and a page with no article. Real news pages aren't stored in the repo.
+- **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
+- **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file` and `--cache`.
+
+The cache tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR`), so your own `.cache/` is never changed.
+
 ## How it works
 
 ```mermaid
@@ -140,6 +155,7 @@ src/
 │   └── text.js            shared text helpers
 └── output/
     └── consolePrinter.js  readable terminal output
+tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class and sequence diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
 ```
@@ -166,7 +182,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 6 | Draw an interactive graph from sample data | Planned |
 | 7 | Connect front end and back end, with live progress | Planned |
 | 8 | Inspect panel, link context, "earliest found" marker | Planned |
-| 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned |
+| 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned (tests started) |
 | 10 | Deploy with demo investigations | Planned |
 
 **When v1 is done**, a user pastes an article URL, picks a depth of 1 or 2, and sees an interactive graph of the pages it links to, ordered by publication date. Clicking a page shows its title, site, date (or "unknown") and a link to its Wayback Machine history. Clicking an arrow shows the link text and the sentence around it. The oldest dated page is marked "earliest found", never "origin", because the trail only reaches pages that are still online and linked.

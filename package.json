@@ -7,6 +7,8 @@
   "scripts": {
     "start": "node src/cli.js",
     "demo": "node src/cli.js --cache --file examples/articles.txt",
+    "test": "node --test",
+    "test:coverage": "node --test --experimental-test-coverage",
     "cache:clear": "node -e \"require('fs').rmSync('.cache', { recursive: true, force: true })\""
   },
   "engines": {

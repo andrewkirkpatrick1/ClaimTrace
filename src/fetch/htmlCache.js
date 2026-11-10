@@ -20,8 +20,10 @@ Each page is stored as two files named from the url:
   <domain>-<sha256>.json  finalUrl, statusCode, contentType, savedAt
 *************************************************************/
 
-// .cache/html in the project root, no matter where node is run from
-const CACHE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.cache', 'html')
+// .cache/html in the project root, no matter where node is run from.
+// CLAIMTRACE_CACHE_DIR overrides it (the tests use a temporary folder).
+const CACHE_DIR = process.env.CLAIMTRACE_CACHE_DIR ??
+  path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '.cache', 'html')
 
 /*************************************************************
 getCachedHtml(url)

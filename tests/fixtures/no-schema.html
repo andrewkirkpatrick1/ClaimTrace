@@ -1,0 +1,40 @@
+<!doctype html>
+<!--
+  Hand-written test page with no JSON-LD (like the BuzzFeed page), so the
+  body has to be found from its paragraphs.
+  Page url in tests: https://blog.example.net/2026/10/post
+
+  div.story holds the three real paragraphs. Everything else is either in
+  nav/footer, too short, or mostly links.
+-->
+<html>
+<head>
+  <title>Why the old bridge closed | Example Blog</title>
+  <meta property="og:site_name" content="Example Blog">
+  <meta name="author" content="Sam Writer">
+  <meta property="article:published_time" content="2026-10-02T09:30:00Z">
+</head>
+<body>
+  <header>
+    <nav><p><a href="/">Home</a> <a href="/about">About</a> - a navigation paragraph that is long enough to count if it were not in the nav.</p></nav>
+  </header>
+
+  <div class="layout">
+    <div class="story">
+      <h1>Why the old bridge closed</h1>
+      <p>The old bridge was closed last spring after inspectors found cracks in two of its supports, <a href="https://www.citygov.example/inspections/2026">the inspection report says</a>.</p>
+      <p>Traffic on the remaining crossing doubled within a month, according to <a href="https://traffic.example.org/counts">county traffic counts</a>, and commutes grew longer.</p>
+      <p>A replacement had been discussed for a decade, but funding was only approved this year after a long and often heated debate.</p>
+      <p>Short line.</p>
+    </div>
+
+    <div class="sidebar">
+      <p><a href="/2026/09/other">A very long headline link that goes on and on about another story on this same blog site</a> - more</p>
+    </div>
+  </div>
+
+  <footer>
+    <p>Copyright 2026 Example Blog. All rights reserved. Content may not be reproduced without written permission.</p>
+  </footer>
+</body>
+</html>

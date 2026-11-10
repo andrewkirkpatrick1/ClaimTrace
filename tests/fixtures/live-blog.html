@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  Hand-written test page modeled on a live blog (like the CNN, NBC and ABC pages).
+  Page url in tests: https://news.example.org/live/storm
+
+  The schema articleBody is only a short intro; each post's text is in
+  liveBlogUpdate. The posts are separate <article>s inside div.posts.
+-->
+<html>
+<head>
+  <title>Storm live updates</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "LiveBlogPosting",
+    "headline": "Storm live updates",
+    "datePublished": "2026-10-09T07:00:00Z",
+    "author": "Example Newsroom",
+    "articleBody": "Live storm updates.",
+    "liveBlogUpdate": [
+      { "@type": "BlogPosting", "articleBody": "Power is out for more than 300,000 customers in Florida, according to PowerOutage.us." },
+      { "@type": "BlogPosting", "articleBody": "The river is expected to crest on Friday, NOAA river gauges show." },
+      { "@type": "BlogPosting", "articleBody": "Officials urged residents to stay off the roads overnight, the fire department said." }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <div class="intro"><p>Live storm updates.</p></div>
+    <div class="posts">
+      <article class="post"><div class="post-body">
+        <p>Power is out for more than 300,000 customers in Florida, according to <a href="https://poweroutage.us/">PowerOutage.us</a>.</p>
+      </div></article>
+      <article class="post"><div class="post-body">
+        <p>The river is expected to crest on Friday, <a href="https://water.noaa.gov/">NOAA river gauges</a> show.</p>
+      </div></article>
+      <article class="post"><div class="post-body">
+        <p>Officials urged residents to stay off the roads overnight, the <a href="https://www.fire.example.gov/posts/1">fire department said</a>.</p>
+      </div></article>
+    </div>
+  </main>
+</body>
+</html>

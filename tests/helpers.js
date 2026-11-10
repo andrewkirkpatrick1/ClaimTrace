@@ -1,0 +1,67 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parseHtml } from '../src/extract/parseHtml.js'
+
+const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures')
+
+// Reads tests/fixtures/<name> as a string
+export function readFixture (name) {
+  return fs.readFileSync(path.join(FIXTURES_DIR, name), 'utf-8')
+}
+
+// Reads and parses tests/fixtures/<name> into a cheerio doc
+export function loadFixture (name) {
+  return parseHtml(readFixture(name))
+}
+
+/*************************************************************
+startServer(routes)
+Starts a local web server on a free port so fetch code can be tested
+without the internet.
+
+routes: { '/path': { status, headers, body } } or { '/path': (req, res) => {} }
+Unknown paths return 404.
+
+Returns { url(path), requests, close() }
+  url('/x')  -> 'http://127.0.0.1:<port>/x'
+  requests   -> every request received: { url, headers }
+*************************************************************/
+export async function startServer (routes = {}) {
+  const requests = []
+
+  const server = http.createServer((req, res) => {
+    requests.push({ url: req.url, headers: req.headers })
+    const route = routes[req.url]
+
+    if (typeof route === 'function') return route(req, res)
+    if (!route) {
+      res.writeHead(404, { 'Content-Type': 'text/plain' })
+      return res.end('not found')
+    }
+
+    res.writeHead(route.status ?? 200, { 'Content-Type': 'text/html; charset=utf-8', ...route.headers })
+    res.end(route.body ?? '')
+  })
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  return {
+    url: urlPath => `http://127.0.0.1:${port}${urlPath}`,
+    requests,
+    close: () => new Promise(resolve => {
+      server.closeAllConnections() // fetch keeps connections open, which would stop close() finishing
+      server.close(resolve)
+    })
+  }
+}
+
+// A url on a port nothing is listening on, so requests to it fail to connect
+export async function unreachableUrl () {
+  const server = await startServer()
+  const url = server.url('/')
+  await server.close()
+  return url
+}

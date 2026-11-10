@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  Hand-written test page modeled on a regular news article.
+  Page url in tests: https://www.example.com/news/bridge-vote
+
+  Inside the body (div.article-body) there are 12 links in paragraphs:
+  3 real sources and 9 that should be skipped, one or more for every skip
+  reason. There are also links in the header, a related-stories aside and
+  the footer, which are outside the body.
+-->
+<html>
+<head>
+  <title>City council approves new bridge | Example News</title>
+  <meta property="og:title" content="OG: City council approves new bridge">
+  <meta property="og:site_name" content="Example News (og)">
+  <script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebSite", "name": "Example News"}</script>
+  <script type="application/ld+json">{ "this is": broken json </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "Organization", "name": "Example News Org" },
+      {
+        "@type": "NewsArticle",
+        "headline": "City council approves new bridge",
+        "datePublished": "2026-09-25T10:00:00-04:00",
+        "author": [{ "@type": "Person", "name": "Jane Doe" }, { "@type": "Person", "name": "John Roe" }],
+        "publisher": { "@type": "Organization", "name": "Example News" },
+        "articleBody": "The city council voted 7-2 on Tuesday to approve a new bridge over the river, according to meeting minutes. Construction is expected to start next year. The vote followed a Sept. 12 report from the transportation department that found the old bridge unsafe. Rep. Ann Smith wrote on X that the decision was overdue. Residents had raised concerns for years, the minutes show. Email us your tips and see more. Share this story with a friend who drives across the river every day. Local news coverage of the bridge debate has continued across the region all month. Join the conversation about what the bridge will mean for downtown traffic. Photos from the vote show a packed council chamber on Tuesday night."
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header>
+    <nav><p><a href="/politics">Politics</a> <a href="/sports">Sports</a></p></nav>
+  </header>
+
+  <main>
+    <article>
+      <h1>City council approves new bridge</h1>
+
+      <div class="article-body">
+        <!-- kept: external source -->
+        <p>The city council voted 7-2 on Tuesday to approve a new bridge over the river, <a href="https://www.citygov.example/minutes/2026-09-23">according to meeting minutes</a>. Construction is expected to start next year.</p>
+
+        <!-- kept: relative same-site link with utm params, and an external post. Abbreviations "Sept." and "Rep." -->
+        <p>The vote followed a Sept. 12 report from the <a href="/news/bridge-report?utm_source=twitter&utm_medium=social">transportation department</a> that found the old bridge unsafe. Rep. Ann Smith <a href="https://x.com/RepAnnSmith/status/123">wrote on X</a> that the decision was overdue.</p>
+
+        <!-- skipped: duplicate (same as the first link once #fragment is removed), notWebPage x2 -->
+        <p>Residents had raised concerns for years, <a href="https://www.citygov.example/minutes/2026-09-23#public-comment">the minutes show</a>. <a href="mailto:tips@example.com">Email us your tips</a> and <a href="javascript:void(0)">see more</a>.</p>
+
+        <!-- skipped: excludedUrl (share button) -->
+        <p><a href="https://www.facebook.com/sharer/sharer.php?u=https://www.example.com/news/bridge-vote">Share this story</a> with a friend who drives across the river every day.</p>
+
+        <!-- skipped: excludedUrl (/category/ page, on example.com without www) -->
+        <p><a href="https://example.com/category/local">Local news</a> coverage of the bridge debate has continued across the region all month.</p>
+
+        <!-- skipped: samePage -->
+        <p><a href="https://www.example.com/news/bridge-vote#comments">Join the conversation</a> about what the bridge will mean for downtown traffic.</p>
+
+        <!-- skipped: promo -->
+        <p><a href="https://www.example.com/app"><strong>CLICK HERE TO GET THE EXAMPLE NEWS APP</strong></a></p>
+
+        <!-- skipped: noText (image link) -->
+        <p><a href="https://www.example.com/photos/bridge"><img src="bridge.jpg" alt="The bridge"></a> Photos from the vote show a packed council chamber on Tuesday night.</p>
+
+        <!-- skipped: excludedArea (newsletter box inside the body) -->
+        <div class="newsletter-signup">
+          <p>Sign up for our <a href="https://www.example.com/newsletters">daily newsletter</a> to get updates.</p>
+        </div>
+      </div>
+
+      <!-- outside the body container, inside <article> -->
+      <aside class="related-stories">
+        <p><a href="https://www.example.com/news/other-story">Related: another bridge story</a></p>
+      </aside>
+    </article>
+  </main>
+
+  <footer>
+    <p><a href="https://www.example.com/about">About us</a> | <a href="https://www.example.com/privacy">Privacy</a></p>
+  </footer>
+</body>
+</html>
