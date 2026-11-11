@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/cli.js",
+    "crawl": "node src/cli.js --depth 2",
     "demo": "node src/cli.js --cache --file examples/articles.txt",
     "test": "node --test",
     "test:coverage": "node --test --experimental-test-coverage",

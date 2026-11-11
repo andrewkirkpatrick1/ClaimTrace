@@ -65,3 +65,22 @@ export async function unreachableUrl () {
   await server.close()
   return url
 }
+
+/*************************************************************
+articleHtml(title, targets)
+Builds a small article page that links to each url in targets, one
+link per paragraph, with schema.org articleBody text so findBody finds
+it. Used to build fake "webs" of pages for crawler tests.
+*************************************************************/
+export function articleHtml (title, targets = []) {
+  const paragraphs = targets.length > 0
+    ? targets.map((target, index) => `The ${title} story leans on source number ${index + 1} for its main claim, <a href="${target}">see source ${index + 1}</a> for the details.`)
+    : [`The ${title} story has no sources at all and only describes what happened in plain words.`]
+
+  const articleBody = paragraphs.map(paragraph => paragraph.replace(/<[^>]+>/g, '')).join(' ')
+  const schema = JSON.stringify({ '@type': 'NewsArticle', headline: title, articleBody })
+
+  return `<!doctype html><html><head><title>${title}</title>
+<script type="application/ld+json">${schema}</script></head>
+<body><article><div class="story">${paragraphs.map(paragraph => `<p>${paragraph}</p>`).join('')}</div></article></body></html>`
+}

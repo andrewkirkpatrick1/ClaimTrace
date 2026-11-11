@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
-import { createInvestigation, finishInvestigation, INVESTIGATION_STATUS } from '../../src/models/investigation.js'
+import { createInvestigation, finishInvestigation, INVESTIGATION_STATUS, STOP_REASON } from '../../src/models/investigation.js'
 
 test('createPage fills in metadata and defaults missing values to null', () => {
   const page = createPage({
@@ -50,7 +50,7 @@ test('createLink records source, target, text, sentence and same-site flag', () 
   })
 })
 
-test('createInvestigation starts running with no finish time', () => {
+test('createInvestigation starts running with no finish time or results', () => {
   const investigation = createInvestigation({
     startUrl: 'https://www.example.com/a',
     maxDepth: 2,
@@ -64,18 +64,30 @@ test('createInvestigation starts running with no finish time', () => {
     maxPages: 25,
     status: 'running',
     startedAt: '2026-11-10T12:00:00.000Z',
-    finishedAt: null
+    finishedAt: null,
+    pagesFetched: 0,
+    unfollowed: 0,
+    stopReason: null
   })
 })
 
-test('finishInvestigation returns a finished copy and leaves the original alone', () => {
+test('finishInvestigation returns a finished copy with results and leaves the original alone', () => {
   const running = createInvestigation({ startUrl: 'https://a.example', maxDepth: 1, maxPages: 10, now: new Date('2026-11-10T12:00:00Z') })
 
-  const done = finishInvestigation(running, undefined, new Date('2026-11-10T12:01:00Z'))
-  assert.equal(done.status, INVESTIGATION_STATUS.DONE)
+  const done = finishInvestigation(running, {
+    pagesFetched: 10,
+    unfollowed: 4,
+    stopReason: STOP_REASON.PAGE_CAP,
+    now: new Date('2026-11-10T12:01:00Z')
+  })
+  assert.equal(done.status, INVESTIGATION_STATUS.DONE) // done by default
   assert.equal(done.finishedAt, '2026-11-10T12:01:00.000Z')
+  assert.equal(done.pagesFetched, 10)
+  assert.equal(done.unfollowed, 4)
+  assert.equal(done.stopReason, 'pageCap')
   assert.equal(running.status, 'running', 'original not changed')
 
-  const failed = finishInvestigation(running, INVESTIGATION_STATUS.FAILED)
+  const failed = finishInvestigation(running, { status: INVESTIGATION_STATUS.FAILED })
   assert.equal(failed.status, 'failed')
+  assert.equal(failed.stopReason, 'complete') // complete by default
 })

@@ -1,5 +1,6 @@
 import { formatSummary } from '../extract/findSources.js'
 import { FETCH_STATUS } from '../models/page.js'
+import { STOP_REASON } from '../models/investigation.js'
 
 const WIDTH = 100
 const DIVIDER = '='.repeat(WIDTH)
@@ -88,6 +89,85 @@ export function printTotals (results) {
 
   console.log(DIVIDER)
   console.log(`Done: ${articles.length} of ${results.length} articles processed, ${linkCount} source links found`)
+}
+
+/*************************************************************
+printCrawlProgress({ page, depth, fetched, maxPages, repeat })
+Functionality: One line per fetched page while a crawl runs, so you
+  can see it working. Written to stderr, so the report on stdout can
+  still be piped or saved on its own.
+
+  [ 3/25] depth 1  ok         https://www.example.com/news/story
+*************************************************************/
+export function printCrawlProgress ({ page, depth, fetched, maxPages, repeat }) {
+  const counter = `[${String(fetched).padStart(String(maxPages).length)}/${maxPages}]`
+  const status = repeat ? 'repeat' : page.fetchStatus
+  console.error(`${counter} depth ${depth}  ${status.padEnd(10)} ${page.requestedUrl}`)
+}
+
+/*************************************************************
+printCrawl({ investigation, pages, links })
+Functionality: Prints a crawl's results: a summary of the run, then
+  every page grouped by depth. Each page shows its title, url, site
+  and date, and (below depth 0) which page linked to it.
+*************************************************************/
+export function printCrawl ({ investigation, pages, links }) {
+  const lines = [DIVIDER, `Crawl: ${investigation.startUrl}`, DIVIDER]
+
+  const seconds = (Date.parse(investigation.finishedAt) - Date.parse(investigation.startedAt)) / 1000
+  lines.push(`Status:    ${investigation.status}, ${pages.length} pages in ${seconds.toFixed(1)}s (${investigation.pagesFetched} fetched, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
+
+  if (investigation.stopReason === STOP_REASON.PAGE_CAP) {
+    lines.push(`Stopped:   page cap reached, ${investigation.unfollowed} pages found but not visited`)
+  } else {
+    lines.push(`Stopped:   every page within depth ${investigation.maxDepth} was visited`)
+  }
+  lines.push(`Links:     ${links.length} between these pages`)
+
+  // Number pages in visit order, so "from #2" can point back to them
+  const numberOf = new Map(pages.map((page, index) => [page.url, index + 1]))
+
+  for (let depth = 0; depth <= investigation.maxDepth; depth++) {
+    const atDepth = pages.filter(page => page.depth === depth)
+    if (atDepth.length === 0) continue
+
+    lines.push('', `Depth ${depth}`)
+    for (const page of atDepth) {
+      lines.push(...describePage(page, numberOf.get(page.url), links, numberOf))
+    }
+  }
+
+  lines.push('')
+  console.log(lines.join('\n'))
+}
+
+// The lines for one page in printCrawl
+function describePage (page, number, links, numberOf) {
+  const lines = []
+  const label = `${String(number).padStart(4)}. [${page.fetchStatus}]`
+
+  if (page.title) {
+    lines.push(`${label} ${page.title}`)
+    lines.push(`${INDENT}  ${page.url}`)
+  } else {
+    lines.push(`${label} ${page.url}`)
+  }
+
+  if (page.fetchStatus === FETCH_STATUS.FAILED) {
+    lines.push(`${INDENT}  ${page.error}`)
+  } else {
+    const date = page.date ? `${page.date.slice(0, 10)} (${page.dateSource})` : 'date unknown'
+    lines.push(`${INDENT}  ${page.siteName ?? 'site unknown'} | ${date}`)
+  }
+
+  const incoming = links.filter(link => link.target === page.url)
+  if (incoming.length > 0) {
+    const first = incoming[0]
+    const more = incoming.length > 1 ? ` (+${incoming.length - 1} more)` : ''
+    lines.push(`${INDENT}  from #${numberOf.get(first.source)} "${first.linkText}"${more}`)
+  }
+
+  return lines
 }
 
 // Breaks long text into lines no wider than width, splitting on spaces

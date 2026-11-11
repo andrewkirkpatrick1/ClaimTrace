@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { startServer, readFixture } from './helpers.js'
+import { startServer, readFixture, articleHtml } from './helpers.js'
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js')
 
@@ -107,3 +107,74 @@ test('unknown options and missing files exit 1 with a message', async () => {
   assert.equal(missing.code, 1)
   assert.match(missing.stderr, /Could not read url file/)
 })
+
+/*************************************************************
+Crawl mode (--depth)
+A small site on the test server:
+  /crawl/start -> /crawl/b, /crawl/c, /crawl/missing (404)
+  /crawl/b     -> /crawl/start, /crawl/d
+*************************************************************/
+async function startCrawlSite () {
+  const routes = {}
+  const site = await startServer(routes)
+  routes['/crawl/start'] = { body: articleHtml('Start', [site.url('/crawl/b'), site.url('/crawl/c'), site.url('/crawl/missing')]) }
+  routes['/crawl/b'] = { body: articleHtml('B', [site.url('/crawl/start'), site.url('/crawl/d')]) }
+  routes['/crawl/c'] = { body: articleHtml('C') }
+  routes['/crawl/d'] = { body: articleHtml('D') }
+  return site
+}
+
+test('--depth crawls from the url and prints every page by depth', async () => {
+  const site = await startCrawlSite()
+  const { code, stdout, stderr } = await runCli(['--depth', '1', site.url('/crawl/start')])
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.match(stdout, new RegExp(`Crawl: ${site.url('/crawl/start')}`))
+  assert.match(stdout, /Status: +done, 4 pages in [\d.]+s \(4 fetched, depth 1, cap 25\)/)
+  assert.match(stdout, /Stopped: +every page within depth 1 was visited/)
+  assert.match(stdout, /Links: +3 between these pages/)
+  assert.match(stdout, /Depth 0\n +1\. \[ok\] Start/)
+  assert.match(stdout, /Depth 1\n +2\. \[ok\] B/)
+  assert.match(stdout, /from #1 "see source 1"/)
+  assert.match(stdout, /\[failed\] .*\/crawl\/missing\n +Response failed: 404 Not Found/)
+  assert.doesNotMatch(stdout, /\/crawl\/d/, 'd is at depth 2')
+
+  // progress goes to stderr, one line per fetch
+  assert.match(stderr, /^\[ 1\/25\] depth 0  ok /m)
+  assert.equal(stderr.trim().split('\n').length, 4)
+})
+
+test('--max-pages caps the crawl and reports what was left', async () => {
+  const site = await startCrawlSite()
+  const { code, stdout } = await runCli(['--depth', '2', '--max-pages', '2', site.url('/crawl/start')])
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.match(stdout, /2 pages in .*\(2 fetched, depth 2, cap 2\)/)
+  assert.match(stdout, /Stopped: +page cap reached, 3 pages found but not visited/)
+})
+
+test('a crawl whose start page fails says so', async () => {
+  const site = await startCrawlSite()
+  const { code, stdout } = await runCli(['--depth', '1', site.url('/crawl/missing')])
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.match(stdout, /Status: +failed, 1 pages/)
+})
+
+test('bad --depth and --max-pages values exit 1 with a message', async () => {
+  for (const args of [['--depth', 'two'], ['--depth=-1'], ['--depth', '1', '--max-pages', '0'], ['--depth', '1.5']]) {
+    const { code, stderr } = await runCli([...args, 'https://a.example/'])
+    assert.equal(code, 1, args.join(' '))
+    assert.match(stderr, /must be a whole number/, args.join(' '))
+  }
+})
+
+test('--max-pages without --depth exits 1', async () => {
+  const { code, stderr } = await runCli(['--max-pages', '5', 'https://a.example/'])
+  assert.equal(code, 1)
+  assert.match(stderr, /--max-pages only applies to crawls/)
+})
+

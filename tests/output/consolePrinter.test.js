@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { printArticle, printError, printResult, printTotals } from '../../src/output/consolePrinter.js'
+import { printArticle, printError, printResult, printTotals, printCrawl, printCrawlProgress } from '../../src/output/consolePrinter.js'
+import { createInvestigation, finishInvestigation, STOP_REASON } from '../../src/models/investigation.js'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
 
@@ -107,3 +108,61 @@ test('printTotals counts articles processed and links found, ignoring failures',
   const output = captureOutput(t, () => printTotals([result, failed, { ...result, links: [links[0]] }]))
   assert.match(output, /Done: 2 of 3 articles processed, 3 source links found/)
 })
+
+// A small finished crawl: start -> report (ok), start -> gone (failed)
+function sampleCrawl ({ stopReason = STOP_REASON.COMPLETE, unfollowed = 0 } = {}) {
+  const startUrl = 'https://www.example.com/start'
+  const pages = [
+    createPage({ url: startUrl, depth: 0, fetchStatus: FETCH_STATUS.OK, metadata: { title: 'Start story', siteName: 'Example News', date: '2026-09-25T14:00:00.000Z', dateSource: 'schema:datePublished' } }),
+    createPage({ url: 'https://gov.example/report', depth: 1, fetchStatus: FETCH_STATUS.OK, metadata: { title: 'The report' } }),
+    createPage({ url: 'https://gone.example/x', depth: 1, fetchStatus: FETCH_STATUS.FAILED, error: 'Response failed: 404 Not Found' })
+  ]
+  const crawlLinks = [
+    createLink(startUrl, 'https://gov.example/report', 'the report', 'A report said so.', false),
+    createLink(startUrl, 'https://gone.example/x', 'old page', 'An old page said so too.', false)
+  ]
+  const started = createInvestigation({ startUrl, maxDepth: 1, maxPages: 25, now: new Date('2026-11-11T12:00:00Z') })
+  const investigation = finishInvestigation(started, { pagesFetched: 3, unfollowed, stopReason, now: new Date('2026-11-11T12:00:02.5Z') })
+  return { investigation, pages, links: crawlLinks }
+}
+
+test('printCrawl shows the run summary', t => {
+  const output = captureOutput(t, () => printCrawl(sampleCrawl()))
+
+  assert.match(output, /Crawl: https:\/\/www\.example\.com\/start/)
+  assert.match(output, /Status: +done, 3 pages in 2\.5s \(3 fetched, depth 1, cap 25\)/)
+  assert.match(output, /Stopped: +every page within depth 1 was visited/)
+  assert.match(output, /Links: +2 between these pages/)
+})
+
+test('printCrawl reports a page cap stop', t => {
+  const output = captureOutput(t, () => printCrawl(sampleCrawl({ stopReason: STOP_REASON.PAGE_CAP, unfollowed: 7 })))
+  assert.match(output, /Stopped: +page cap reached, 7 pages found but not visited/)
+})
+
+test('printCrawl lists pages by depth with site, date and where they were linked from', t => {
+  const output = captureOutput(t, () => printCrawl(sampleCrawl()))
+
+  assert.match(output, /Depth 0\n +1\. \[ok\] Start story\n +https:\/\/www\.example\.com\/start\n +Example News \| 2026-09-25 \(schema:datePublished\)/)
+  assert.match(output, /Depth 1\n +2\. \[ok\] The report\n.*\n +site unknown \| date unknown\n +from #1 "the report"/)
+  assert.match(output, / +3\. \[failed\] https:\/\/gone\.example\/x\n +Response failed: 404 Not Found\n +from #1 "old page"/)
+})
+
+test('printCrawl counts extra incoming links', t => {
+  const crawlResult = sampleCrawl()
+  crawlResult.links.push(createLink('https://gov.example/report', 'https://gone.example/x', 'see', 'See it.', false))
+  const output = captureOutput(t, () => printCrawl(crawlResult))
+  assert.match(output, /from #1 "old page" \(\+1 more\)/)
+})
+
+test('printCrawlProgress writes one line to stderr', t => {
+  const error = t.mock.method(console, 'error', () => {})
+  const page = createPage({ url: 'https://c.example/a', requestedUrl: 'https://r.example/a', fetchStatus: FETCH_STATUS.OK })
+
+  printCrawlProgress({ page, depth: 1, fetched: 3, maxPages: 25, repeat: false })
+  printCrawlProgress({ page, depth: 1, fetched: 12, maxPages: 25, repeat: true })
+
+  assert.equal(error.mock.calls[0].arguments[0], '[ 3/25] depth 1  ok         https://r.example/a')
+  assert.equal(error.mock.calls[1].arguments[0], '[12/25] depth 1  repeat     https://r.example/a')
+})
+
