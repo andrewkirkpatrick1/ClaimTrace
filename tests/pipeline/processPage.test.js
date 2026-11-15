@@ -8,7 +8,7 @@ import { readFixture } from '../helpers.js'
 const ARTICLE_URL = 'https://www.example.com/news/bridge-vote'
 
 // A fake getHtml that serves fixture pages, so no network is needed.
-// pages: { requestedUrl: { fixture, finalUrl, statusCode, error } }
+// pages: { requestedUrl: { fixture, finalUrl, statusCode, error, failure } }
 function fakeGetHtml (pages) {
   return async url => {
     const result = createFetchResult(url)
@@ -20,6 +20,7 @@ function fakeGetHtml (pages) {
     result.finalUrl = page.finalUrl ?? url
     result.statusCode = page.statusCode ?? 200
     result.error = page.error ?? null
+    result.failure = page.failure ?? null
     result.html = page.fixture ? readFixture(page.fixture) : null
     return result
   }
@@ -86,6 +87,26 @@ test('a site that can\'t be reached is a failed page with no status code', async
   assert.equal(page.fetchStatus, FETCH_STATUS.FAILED)
   assert.equal(page.statusCode, null)
   assert.equal(page.url, 'https://nowhere.example/a')
+})
+
+test('a page that took too long is a timedOut page', async () => {
+  const getHtml = fakeGetHtml({ [ARTICLE_URL]: { statusCode: null, error: 'Timed out after 10 s', failure: FETCH_STATUS.TIMED_OUT } })
+  const { page, links } = await processPage(ARTICLE_URL, { getHtml })
+
+  assert.equal(page.fetchStatus, FETCH_STATUS.TIMED_OUT)
+  assert.equal(page.error, 'Timed out after 10 s')
+  assert.deepEqual(links, [])
+})
+
+test('a link to a pdf is a notHtml page', async () => {
+  const url = 'https://www.example.gov/report.pdf'
+  const getHtml = fakeGetHtml({ [url]: { error: 'Not a web page: application/pdf', failure: FETCH_STATUS.NOT_HTML } })
+  const { page, links } = await processPage(url, { getHtml })
+
+  assert.equal(page.fetchStatus, FETCH_STATUS.NOT_HTML)
+  assert.equal(page.statusCode, 200)
+  assert.equal(page.error, 'Not a web page: application/pdf')
+  assert.deepEqual(links, [])
 })
 
 test('never throws: unexpected errors become a failed page', async () => {

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createPage, FETCH_STATUS } from '../../src/models/page.js'
+import { createPage, wasFetched, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
 import { createInvestigation, finishInvestigation, INVESTIGATION_STATUS, STOP_REASON } from '../../src/models/investigation.js'
 
@@ -37,7 +37,17 @@ test('createPage keeps the requested url when it differs after a redirect', () =
 
 test('FETCH_STATUS values can\'t be changed by accident', () => {
   assert.ok(Object.isFrozen(FETCH_STATUS))
-  assert.deepEqual(Object.values(FETCH_STATUS), ['ok', 'noArticle', 'failed'])
+  assert.deepEqual(Object.values(FETCH_STATUS), ['ok', 'noArticle', 'failed', 'timedOut', 'notHtml'])
+})
+
+test('wasFetched is true only for pages whose html was downloaded', () => {
+  const fetched = status => wasFetched(createPage({ url: 'https://a.example/', fetchStatus: status }))
+
+  assert.equal(fetched(FETCH_STATUS.OK), true)
+  assert.equal(fetched(FETCH_STATUS.NO_ARTICLE), true)
+  assert.equal(fetched(FETCH_STATUS.FAILED), false)
+  assert.equal(fetched(FETCH_STATUS.TIMED_OUT), false)
+  assert.equal(fetched(FETCH_STATUS.NOT_HTML), false)
 })
 
 test('createLink records source, target, text, sentence and same-site flag', () => {

@@ -18,7 +18,9 @@ classDiagram
     namespace fetch {
         class httpClient["httpClient.js"] {
             <<module>>
-            +fetchHtml(url) Promise~FetchResult~
+            +FETCH_LIMITS: timeoutMs, maxBytes
+            +fetchHtml(url, timeoutMs, maxBytes) Promise~FetchResult~
+            +describeFetchError(error) String
             +createFetchResult(url) FetchResult
         }
         class userAgent["userAgent.js"] {
@@ -82,6 +84,7 @@ classDiagram
             url, requestedUrl: String
             depth: Number
             fetchStatus: ok | noArticle | failed
+            ... or timedOut | notHtml
             statusCode: Number
             error: String
             title, titleSource: String
@@ -125,6 +128,7 @@ classDiagram
     processPage ..> Page : returns
 
     httpClient ..> userAgent
+    httpClient ..> Page : FETCH_STATUS for failure
     htmlCache ..> httpClient : on cache miss
     htmlCache ..> urlToFilename
     urlToFilename ..> normalizeUrl

@@ -8,3 +8,7 @@ node_modules/
 _pre-cleanup-backup.zip
 .DS_Store
 *.log
+CLAUDE.local.md
+
+# Project overview (private)
+docs/project-overview.pdf

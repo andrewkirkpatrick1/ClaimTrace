@@ -1,7 +1,7 @@
 import { processPage } from '../pipeline/processPage.js'
 import { fetchHtml } from '../fetch/httpClient.js'
 import { normalizeUrl } from '../url/normalizeUrl.js'
-import { FETCH_STATUS } from '../models/page.js'
+import { wasFetched } from '../models/page.js'
 import {
   createInvestigation,
   finishInvestigation,
@@ -96,8 +96,9 @@ export async function crawl (startUrl, options = {}) {
     }
   }
 
+  // The start page timing out or being a pdf fails the investigation just like a 404 does
   const startPage = pagesByKey.values().next().value
-  const startFailed = startPage.fetchStatus === FETCH_STATUS.FAILED
+  const startFailed = !wasFetched(startPage)
 
   // Anything still queued was found but never visited because of the page cap,
   // except pages a redirect already reached (they'd have been skipped anyway)

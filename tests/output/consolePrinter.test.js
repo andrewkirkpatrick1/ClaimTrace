@@ -97,10 +97,14 @@ test('printError shows the url and why it was skipped', t => {
 test('printResult prints the article report, or why the page was skipped', t => {
   const failed = { page: createPage({ url: 'https://a.example/x', requestedUrl: 'https://a.example/old', fetchStatus: FETCH_STATUS.FAILED, error: 'Response failed: 404 Not Found' }), links: [] }
   const noArticle = { page: createPage({ url: 'https://a.example/home', fetchStatus: FETCH_STATUS.NO_ARTICLE }), links: [] }
+  const timedOut = { page: createPage({ url: 'https://a.example/slow', fetchStatus: FETCH_STATUS.TIMED_OUT, error: 'Timed out after 10 s' }), links: [] }
+  const notHtml = { page: createPage({ url: 'https://a.example/x.pdf', fetchStatus: FETCH_STATUS.NOT_HTML, statusCode: 200, error: 'Not a web page: application/pdf' }), links: [] }
 
   assert.match(captureOutput(t, () => printResult(result)), /Title: +City council approves new bridge/)
   assert.match(captureOutput(t, () => printResult(failed)), /https:\/\/a\.example\/old\n=+\nSkipped: Response failed: 404 Not Found/)
   assert.match(captureOutput(t, () => printResult(noArticle)), /https:\/\/a\.example\/home\n=+\nSkipped: no article body found/)
+  assert.match(captureOutput(t, () => printResult(timedOut)), /Skipped: Timed out after 10 s/)
+  assert.match(captureOutput(t, () => printResult(notHtml)), /Skipped: Not a web page: application\/pdf/)
 })
 
 test('printTotals counts articles processed and links found, ignoring failures', t => {
@@ -109,20 +113,21 @@ test('printTotals counts articles processed and links found, ignoring failures',
   assert.match(output, /Done: 2 of 3 articles processed, 3 source links found/)
 })
 
-// A small finished crawl: start -> report (ok), start -> gone (failed)
+// A small finished crawl: start -> report (ok), start -> gone (failed), plus a pdf (notHtml)
 function sampleCrawl ({ stopReason = STOP_REASON.COMPLETE, unfollowed = 0 } = {}) {
   const startUrl = 'https://www.example.com/start'
   const pages = [
     createPage({ url: startUrl, depth: 0, fetchStatus: FETCH_STATUS.OK, metadata: { title: 'Start story', siteName: 'Example News', date: '2026-09-25T14:00:00.000Z', dateSource: 'schema:datePublished' } }),
     createPage({ url: 'https://gov.example/report', depth: 1, fetchStatus: FETCH_STATUS.OK, metadata: { title: 'The report' } }),
-    createPage({ url: 'https://gone.example/x', depth: 1, fetchStatus: FETCH_STATUS.FAILED, error: 'Response failed: 404 Not Found' })
+    createPage({ url: 'https://gone.example/x', depth: 1, fetchStatus: FETCH_STATUS.FAILED, error: 'Response failed: 404 Not Found' }),
+    createPage({ url: 'https://gov.example/data.pdf', depth: 1, fetchStatus: FETCH_STATUS.NOT_HTML, statusCode: 200, error: 'Not a web page: application/pdf' })
   ]
   const crawlLinks = [
     createLink(startUrl, 'https://gov.example/report', 'the report', 'A report said so.', false),
     createLink(startUrl, 'https://gone.example/x', 'old page', 'An old page said so too.', false)
   ]
   const started = createInvestigation({ startUrl, maxDepth: 1, maxPages: 25, now: new Date('2026-11-11T12:00:00Z') })
-  const investigation = finishInvestigation(started, { pagesFetched: 3, unfollowed, stopReason, now: new Date('2026-11-11T12:00:02.5Z') })
+  const investigation = finishInvestigation(started, { pagesFetched: 4, unfollowed, stopReason, now: new Date('2026-11-11T12:00:02.5Z') })
   return { investigation, pages, links: crawlLinks }
 }
 
@@ -130,7 +135,7 @@ test('printCrawl shows the run summary', t => {
   const output = captureOutput(t, () => printCrawl(sampleCrawl()))
 
   assert.match(output, /Crawl: https:\/\/www\.example\.com\/start/)
-  assert.match(output, /Status: +done, 3 pages in 2\.5s \(3 fetched, depth 1, cap 25\)/)
+  assert.match(output, /Status: +done, 4 pages in 2\.5s \(4 fetched, depth 1, cap 25\)/)
   assert.match(output, /Stopped: +every page within depth 1 was visited/)
   assert.match(output, /Links: +2 between these pages/)
 })
@@ -146,6 +151,8 @@ test('printCrawl lists pages by depth with site, date and where they were linked
   assert.match(output, /Depth 0\n +1\. \[ok\] Start story\n +https:\/\/www\.example\.com\/start\n +Example News \| 2026-09-25 \(schema:datePublished\)/)
   assert.match(output, /Depth 1\n +2\. \[ok\] The report\n.*\n +site unknown \| date unknown\n +from #1 "the report"/)
   assert.match(output, / +3\. \[failed\] https:\/\/gone\.example\/x\n +Response failed: 404 Not Found\n +from #1 "old page"/)
+  // any page that wasn't fetched shows its error, not "site unknown | date unknown"
+  assert.match(output, / +4\. \[notHtml\] https:\/\/gov\.example\/data\.pdf\n +Not a web page: application\/pdf\n/)
 })
 
 test('printCrawl counts extra incoming links', t => {

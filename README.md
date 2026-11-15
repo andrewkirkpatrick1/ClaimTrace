@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Politeness rules (robots.txt, rate limiting, timeouts) are being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are now handled; scope rules, robots.txt and rate limiting are being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -99,7 +99,7 @@ flowchart LR
     R --> G[consolePrinter]
 ```
 
-`processPage` turns one url into a **Page** (with a `fetchStatus` of `ok`, `noArticle` or `failed`) and its **Links**. It only returns data and never throws, so the same function will drive the crawler in Milestone 3.
+`processPage` turns one url into a **Page** (with a `fetchStatus`, see [When a page can't be used](#when-a-page-cant-be-used)) and its **Links**. It only returns data and never throws, so the crawler and later the API can share it.
 
 Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
 
@@ -140,7 +140,7 @@ Each value comes from the first place that has it, and the title and date record
 
 - Each queued url carries its own depth. Taking from the front of the queue and adding to the back means every depth-1 page is visited before any depth-2 page, so when the page cap cuts a crawl short, the deepest pages are the ones left out.
 - Urls are compared after normalizing (`src/url/normalizeUrl.js`), and are marked as seen when they're **queued**. Pages that link to each other in a loop, or a page linked from many places, are only fetched once. Two urls that redirect to the same page become one page.
-- **Every fetched page is kept**, including ones that failed (`failed`) or had no article (`noArticle`), so gaps in the trail stay visible.
+- **Every fetched page is kept**, including ones that couldn't be fetched (`failed`, `timedOut`, `notHtml`) or had no article (`noArticle`), so gaps in the trail stay visible. If the start page can't be fetched, the investigation is `failed`.
 - Pages at the deepest level are fetched for their title and date, but their links aren't followed.
 - The **page cap** (`--max-pages`, default 25) counts every fetch, failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
 - The result is an **Investigation** (status, times, pages fetched, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
@@ -160,6 +160,25 @@ Depth 1
        City of Example | 2026-09-12 (schema:datePublished)
        from #1 "the inspection report says"
 ```
+
+### When a page can't be used
+
+Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the results with an `error` saying why, instead of disappearing.
+
+| `fetchStatus` | Meaning | Example `error` |
+|---|---|---|
+| `ok` | fetched, article body found | |
+| `noArticle` | fetched, but no article body (a homepage, a government landing page) | |
+| `failed` | couldn't be fetched | `Response failed: 404 Not Found`, `Fetch failed: site not found (ENOTFOUND)`, `Page too large: over 20,971,520 bytes` |
+| `timedOut` | the site took more than 10 s to answer or to send the whole page | `Timed out after 10 s` |
+| `notHtml` | the link leads to a PDF, image or other file, not a web page | `Not a web page: application/pdf` |
+
+`fetchHtml` (`src/fetch/httpClient.js`) enforces the limits in `FETCH_LIMITS`:
+
+- **Timeout:** one 10-second timer (`AbortSignal.timeout`) covers the whole request: connecting, redirects and reading the page. A site that answers but then stalls halfway through still times out.
+- **Content type:** checked as soon as the headers arrive. Only `text/html` and `application/xhtml+xml` are read; anything else is cancelled before its content downloads. A response with no content type is read and left to the parser.
+- **Size cap:** 20 MB, well above the largest real article seen so far (a 6.3 MB live blog). The `Content-Length` header is checked first, but since it can be missing or wrong, the page is also read in chunks and counted, stopping as soon as it goes over.
+- **Readable network errors:** fetch reports every network problem as just "fetch failed". The real reason is in `error.cause.code` (`ENOTFOUND`, `ECONNREFUSED`, certificate errors...), which is turned into a short message.
 
 ### Crawler identity
 
@@ -185,7 +204,7 @@ src/
 │   ├── page.js            one page (graph node) and its fetch status
 │   └── link.js            one page linking to another (graph edge)
 ├── fetch/
-│   ├── httpClient.js      downloads a page (fetch result: final url, status, html, error)
+│   ├── httpClient.js      downloads a page: timeout, html only, size cap, readable errors
 │   ├── userAgent.js       the crawler's identity (ClaimTraceBot/<version>)
 │   ├── htmlCache.js       dev-only cache in .cache/html (--cache)
 │   └── urlToFilename.js   turns a url into a safe cache file name
@@ -212,7 +231,7 @@ examples/articles.txt      sample articles
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
-- **No politeness rules yet.** The crawler doesn't yet check robots.txt, wait between requests to the same site, or time out slow requests, and it will fetch social media pages and PDFs, which are out of scope for v1. These are the next steps of Milestone 3.
+- **No politeness rules yet.** The crawler doesn't yet check robots.txt or wait between requests to the same site, and it still requests social media pages and PDFs, which are out of scope for v1. (PDFs are recognised and not downloaded, but the request is still made.) These are the next steps of Milestone 3.
 
 ## Roadmap
 
@@ -222,7 +241,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth and page cap done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap and timeouts done) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

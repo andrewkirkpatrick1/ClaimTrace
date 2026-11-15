@@ -1,7 +1,8 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchHtml, createFetchResult } from '../../src/fetch/httpClient.js'
+import { fetchHtml, createFetchResult, describeFetchError, FETCH_LIMITS } from '../../src/fetch/httpClient.js'
 import { USER_AGENT } from '../../src/fetch/userAgent.js'
+import { FETCH_STATUS } from '../../src/models/page.js'
 import { startServer, unreachableUrl } from '../helpers.js'
 
 let server
@@ -11,7 +12,27 @@ before(async () => {
     '/article': { body: '<html><body><p>Hello</p></body></html>' },
     '/old-address': { status: 301, headers: { Location: '/article' } },
     '/blocked': { status: 403, body: 'Forbidden' },
-    '/broken': { status: 500, body: 'Server error' }
+    '/broken': { status: 500, body: 'Server error' },
+    '/paper.pdf': { headers: { 'Content-Type': 'application/pdf' }, body: '%PDF-1.4 not really a pdf' },
+    '/xhtml': { headers: { 'Content-Type': 'Application/XHTML+XML; charset=utf-8' }, body: '<html><body><p>Hi</p></body></html>' },
+    '/big': { body: 'x'.repeat(2000) }, // no Content-Length (sent in chunks), so the size is only known while reading
+    // never answers at all
+    '/hangs': () => {},
+    // sends the headers and part of the page, then stalls
+    '/stalls': (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.write('<html><body><p>The start of a page')
+    },
+    // says it's huge, sends a little, then stalls: only checking the header can catch it quickly
+    '/says-huge': (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Length': String(50 * 1024 * 1024) })
+      res.write('<html>')
+    },
+    // no Content-Type header at all
+    '/no-type': (req, res) => {
+      res.writeHead(200)
+      res.end('<html><body><p>No type</p></body></html>')
+    }
   })
 })
 
@@ -62,14 +83,97 @@ test('error responses keep the status code and have no html', async () => {
 test('a site that can\'t be reached returns an error and no status code', async () => {
   const result = await fetchHtml(await unreachableUrl())
 
-  assert.match(result.error, /^Fetch failed:/)
+  assert.equal(result.error, 'Fetch failed: connection refused (ECONNREFUSED)')
+  assert.equal(result.failure, null) // a plain failure
   assert.equal(result.statusCode, null)
   assert.equal(result.html, null)
 })
 
 test('an invalid url returns an error instead of throwing', async () => {
   const result = await fetchHtml('not a url')
-  assert.match(result.error, /^Fetch failed:/)
+  assert.equal(result.error, 'Fetch failed: invalid url (ERR_INVALID_URL)')
+})
+
+test('a site that never answers times out', async () => {
+  const result = await fetchHtml(server.url('/hangs'), { timeoutMs: 50 })
+
+  assert.equal(result.failure, FETCH_STATUS.TIMED_OUT)
+  assert.equal(result.error, 'Timed out after 0.05 s')
+  assert.equal(result.statusCode, null) // no response arrived
+  assert.equal(result.html, null)
+})
+
+test('a page that stalls halfway through times out too', async () => {
+  const result = await fetchHtml(server.url('/stalls'), { timeoutMs: 100 })
+
+  assert.equal(result.failure, FETCH_STATUS.TIMED_OUT)
+  assert.equal(result.statusCode, 200) // the response started, the page never finished
+  assert.equal(result.html, null)
+})
+
+test('the timeout is 10 seconds unless told otherwise', () => {
+  assert.equal(FETCH_LIMITS.timeoutMs, 10_000)
+})
+
+test('a pdf is rejected as not html, without its content', async () => {
+  const result = await fetchHtml(server.url('/paper.pdf'))
+
+  assert.equal(result.failure, FETCH_STATUS.NOT_HTML)
+  assert.equal(result.error, 'Not a web page: application/pdf')
+  assert.equal(result.statusCode, 200)
+  assert.equal(result.contentType, 'application/pdf')
+  assert.equal(result.html, null)
+})
+
+test('xhtml is accepted, whatever the case of its content type', async () => {
+  const result = await fetchHtml(server.url('/xhtml'))
+  assert.equal(result.error, null)
+  assert.equal(result.html, '<html><body><p>Hi</p></body></html>')
+})
+
+test('a page with no content type is still read', async () => {
+  const result = await fetchHtml(server.url('/no-type'))
+  assert.equal(result.error, null)
+  assert.equal(result.contentType, null)
+  assert.equal(result.html, '<html><body><p>No type</p></body></html>')
+})
+
+test('a page bigger than the size cap is rejected', async () => {
+  const result = await fetchHtml(server.url('/big'), { maxBytes: 1000 })
+
+  assert.equal(result.failure, null) // too big is a plain failure
+  assert.equal(result.error, 'Page too large: over 1,000 bytes')
+  assert.equal(result.html, null)
+
+  const fits = await fetchHtml(server.url('/big'), { maxBytes: 2000 })
+  assert.equal(fits.html.length, 2000) // exactly the cap is fine
+})
+
+test('a page whose Content-Length is over the cap is rejected before reading it', async () => {
+  // If the header weren't checked, this would stall until the timeout instead
+  const result = await fetchHtml(server.url('/says-huge'), { timeoutMs: 1000 })
+
+  assert.equal(result.error, 'Page too large: over 20,971,520 bytes')
+  assert.equal(result.html, null)
+})
+
+test('the size cap is well above a 6.3 MB live blog', () => {
+  assert.ok(FETCH_LIMITS.maxBytes >= 3 * 6.3 * 1024 * 1024)
+})
+
+test('describeFetchError explains common network errors', () => {
+  const networkError = code => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('low-level message'), { code }) })
+
+  assert.equal(describeFetchError(networkError('ENOTFOUND')), 'Fetch failed: site not found (ENOTFOUND)')
+  assert.equal(describeFetchError(networkError('ECONNRESET')), 'Fetch failed: connection reset by the site (ECONNRESET)')
+  assert.equal(describeFetchError(networkError('CERT_HAS_EXPIRED')), 'Fetch failed: security certificate expired (CERT_HAS_EXPIRED)')
+  // a code with no friendly message keeps the low-level message and the code
+  assert.equal(describeFetchError(networkError('EWHATEVER')), 'Fetch failed: low-level message (EWHATEVER)')
+  // a cause with no code (e.g. too many redirects) keeps its message
+  const noCode = Object.assign(new TypeError('fetch failed'), { cause: new Error('redirect count exceeded') })
+  assert.equal(describeFetchError(noCode), 'Fetch failed: redirect count exceeded')
+  // no cause at all
+  assert.equal(describeFetchError(new Error('boom')), 'Fetch failed: boom')
 })
 
 test('createFetchResult starts with everything empty', () => {
@@ -80,6 +184,7 @@ test('createFetchResult starts with everything empty', () => {
     contentType: null,
     html: null,
     fromCache: false,
-    error: null
+    error: null,
+    failure: null
   })
 })

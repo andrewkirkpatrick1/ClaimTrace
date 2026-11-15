@@ -1,5 +1,5 @@
 import { formatSummary } from '../extract/findSources.js'
-import { FETCH_STATUS } from '../models/page.js'
+import { FETCH_STATUS, wasFetched } from '../models/page.js'
 import { STOP_REASON } from '../models/investigation.js'
 
 const WIDTH = 100
@@ -16,7 +16,7 @@ IN: { page, links, body, summary } from processPage
 export function printResult (result) {
   const { page } = result
 
-  if (page.fetchStatus === FETCH_STATUS.FAILED) {
+  if (!wasFetched(page)) {
     printError(page.requestedUrl, page.error)
   } else if (page.fetchStatus === FETCH_STATUS.NO_ARTICLE) {
     printError(page.url, 'no article body found')
@@ -153,7 +153,7 @@ function describePage (page, number, links, numberOf) {
     lines.push(`${label} ${page.url}`)
   }
 
-  if (page.fetchStatus === FETCH_STATUS.FAILED) {
+  if (!wasFetched(page)) {
     lines.push(`${INDENT}  ${page.error}`)
   } else {
     const date = page.date ? `${page.date.slice(0, 10)} (${page.dateSource})` : 'date unknown'

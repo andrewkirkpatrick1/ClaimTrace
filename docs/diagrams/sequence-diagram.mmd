@@ -25,11 +25,12 @@ sequenceDiagram
             PP->>Fetch: fetchHtml(url) / getCachedHtml(url)
             Fetch->>Site: GET url (User-Agent: ClaimTraceBot/x.y.z)
             Site-->>Fetch: response (redirects followed)
-            Fetch-->>PP: FetchResult (finalUrl, status, html or error)
+            Note over Fetch,Site: 10 s timeout for the whole request,<br/>html content types only, 20 MB cap
+            Fetch-->>PP: FetchResult (finalUrl, status, html or error + failure)
         end
 
         alt fetch failed
-            PP-->>CLI: Page (failed, error, statusCode), no links
+            PP-->>CLI: Page (failed / timedOut / notHtml, error, statusCode), no links
         else got html
             PP->>Extract: parseHtml, extractMetadata(doc, finalUrl)
             Extract-->>PP: doc, title / site / author / date

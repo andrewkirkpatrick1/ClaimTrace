@@ -49,7 +49,9 @@ async function runPipeline (url, getHtml, depth) {
   }
 
   if (fetchResult.error !== null) {
-    return pageOnly(createPage({ ...pageInfo, fetchStatus: FETCH_STATUS.FAILED, error: fetchResult.error }))
+    // timedOut and notHtml have their own status; every other problem is "failed"
+    const fetchStatus = fetchResult.failure ?? FETCH_STATUS.FAILED
+    return pageOnly(createPage({ ...pageInfo, fetchStatus, error: fetchResult.error }))
   }
 
   const doc = parseHtml(fetchResult.html)

@@ -26,7 +26,8 @@ const URL = {
   D: 'https://d.example/data',
   E: 'https://e.example/',
   F: 'https://f.example/notes',
-  G: 'https://g.example/deep'
+  G: 'https://g.example/deep',
+  S: 'https://s.example/slow' // not linked from anywhere, only used as a start page
 }
 
 const WEB = {
@@ -38,7 +39,8 @@ const WEB = {
   [URL.D]: { html: articleHtml('D', [URL.G]) },
   [URL.E]: { html: '<html><head><title>E home</title></head><body><p>Welcome</p></body></html>' },
   [URL.F]: { html: articleHtml('F') },
-  [URL.G]: { html: articleHtml('G') }
+  [URL.G]: { html: articleHtml('G') },
+  [URL.S]: { statusCode: null, error: 'Timed out after 10 s', failure: 'timedOut' }
 }
 
 // A getHtml that serves WEB and records every url it was asked for
@@ -55,6 +57,7 @@ function fakeGetHtml () {
     result.finalUrl = page.finalUrl ?? url
     result.statusCode = page.statusCode ?? 200
     result.error = page.error ?? null
+    result.failure = page.failure ?? null
     result.html = page.html ?? null
     return result
   }
@@ -171,6 +174,14 @@ test('a start page that can\'t be fetched fails the investigation', async () => 
   assert.equal(pages.length, 1)
   assert.equal(pages[0].fetchStatus, 'failed')
   assert.deepEqual(links, [])
+})
+
+test('a start page that times out fails the investigation too', async () => {
+  const { getHtml } = fakeGetHtml()
+  const { investigation, pages } = await crawl(URL.S, { getHtml })
+
+  assert.equal(investigation.status, 'failed')
+  assert.equal(pages[0].fetchStatus, 'timedOut')
 })
 
 test('an invalid start url fails the investigation instead of throwing', async () => {
