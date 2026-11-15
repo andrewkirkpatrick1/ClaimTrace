@@ -92,15 +92,18 @@ export function printTotals (results) {
 }
 
 /*************************************************************
-printCrawlProgress({ page, depth, fetched, maxPages, repeat })
-Functionality: One line per fetched page while a crawl runs, so you
-  can see it working. Written to stderr, so the report on stdout can
-  still be piped or saved on its own.
+printCrawlProgress({ page, depth, fetched, maxPages, repeat, requested })
+Functionality: One line per page while a crawl runs, so you can see
+  it working. Written to stderr, so the report on stdout can still be
+  piped or saved on its own. Pages that weren't requested (out of
+  scope) show "-" instead of a fetch number, since they didn't use one.
 
   [ 3/25] depth 1  ok         https://www.example.com/news/story
+  [ -/25] depth 1  outOfScope https://x.com/someone/status/1
 *************************************************************/
-export function printCrawlProgress ({ page, depth, fetched, maxPages, repeat }) {
-  const counter = `[${String(fetched).padStart(String(maxPages).length)}/${maxPages}]`
+export function printCrawlProgress ({ page, depth, fetched, maxPages, repeat, requested = true }) {
+  const number = requested ? String(fetched) : '-'
+  const counter = `[${number.padStart(String(maxPages).length)}/${maxPages}]`
   const status = repeat ? 'repeat' : page.fetchStatus
   console.error(`${counter} depth ${depth}  ${status.padEnd(10)} ${page.requestedUrl}`)
 }
@@ -123,6 +126,11 @@ export function printCrawl ({ investigation, pages, links }) {
     lines.push(`Stopped:   every page within depth ${investigation.maxDepth} was visited`)
   }
   lines.push(`Links:     ${links.length} between these pages`)
+
+  const outOfScope = pages.filter(page => page.fetchStatus === FETCH_STATUS.OUT_OF_SCOPE).length
+  if (outOfScope > 0) {
+    lines.push(`Skipped:   ${outOfScope} out of scope (social media, pdfs, paper sites), kept as pages but not followed`)
+  }
 
   // Number pages in visit order, so "from #2" can point back to them
   const numberOf = new Map(pages.map((page, index) => [page.url, index + 1]))

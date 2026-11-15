@@ -1,7 +1,8 @@
 import { processPage } from '../pipeline/processPage.js'
 import { fetchHtml } from '../fetch/httpClient.js'
 import { normalizeUrl } from '../url/normalizeUrl.js'
-import { wasFetched } from '../models/page.js'
+import { shouldFollow } from './scope.js'
+import { createPage, wasFetched, FETCH_STATUS } from '../models/page.js'
 import {
   createInvestigation,
   finishInvestigation,
@@ -26,13 +27,20 @@ Functionality: Breadth-first crawl from one article. Visits the start
   - Two urls that redirect to the same page become one page, and a
     page already reached through a redirect isn't fetched again.
   - The page cap counts fetches, failed ones included.
+  - Out-of-scope links (social media, pdfs, paper sites, see scope.js)
+    become pages with status outOfScope as soon as they're found. They
+    aren't fetched or queued, so they don't use up the page cap, and
+    the link to them is kept. A page that only turns out to be out of
+    scope after a redirect is marked the same way, and its links
+    aren't followed.
 
 IN:  startUrl
      maxDepth - links away from the start to go (default 2)
      maxPages - most pages to fetch (default 25)
      getHtml  - how to get html: fetchHtml (default) or getCachedHtml
-     onPage   - called after each fetch, for progress updates:
-                { page, depth, fetched, maxPages, waiting, repeat }
+     onPage   - called after each page, for progress updates:
+                { page, depth, fetched, maxPages, waiting, repeat, requested }
+                requested is false for out-of-scope pages that were never fetched
 OUT: { investigation, pages, links }
      investigation - Investigation with status, times and crawl stats
      pages         - every page visited, in the order visited
@@ -50,16 +58,34 @@ export async function crawl (startUrl, options = {}) {
   const investigation = createInvestigation({ startUrl, maxDepth, maxPages })
 
   // Each queue item knows its own depth. Breadth-first = take from the front, add to the back.
-  const queue = [{ url: startUrl, depth: 0 }]
+  const queue = []
 
   // Urls are marked as queued when they're ADDED, not when they're fetched,
   // so a page linked from five places only goes in the queue once
-  const queued = new Set([keyOf(startUrl)])
+  const queued = new Set()
 
   const pagesByKey = new Map() // normalized final url -> Page
   const aliases = new Map() //    normalized requested url -> normalized final url (redirects)
   const foundLinks = []
   let fetched = 0
+
+  // Every newly found url goes through here: out-of-scope ones are recorded
+  // straight away without a request, the rest wait in the queue to be fetched
+  const addUrl = (url, depth) => {
+    queued.add(keyOf(url))
+
+    const scope = shouldFollow(url)
+    if (scope.follow) {
+      queue.push({ url, depth })
+      return
+    }
+
+    const page = outOfScopePage({ url, depth, error: `Out of scope: ${scope.reason}, not fetched` })
+    pagesByKey.set(keyOf(url), page)
+    onPage({ page, depth, fetched, maxPages, waiting: queue.length, repeat: false, requested: false })
+  }
+
+  addUrl(startUrl, 0)
 
   while (queue.length > 0 && fetched < maxPages) {
     const { url, depth } = queue.shift()
@@ -71,28 +97,32 @@ export async function crawl (startUrl, options = {}) {
     const result = await processPage(url, { getHtml, depth })
     fetched++
 
+    // A url can look fine and only land on x.com (or a pdf) after a redirect.
+    // That's only known now, after fetching: keep the page, but use nothing from it
+    const scope = shouldFollow(result.page.url)
+    const page = scope.follow
+      ? result.page
+      : outOfScopePage({ ...result.page, error: `Out of scope: ${scope.reason}, reached through a redirect` })
+    const links = scope.follow ? result.links : []
+
     // After a redirect the page's real address may differ from the url that was queued
-    const pageKey = keyOf(result.page.url)
+    const pageKey = keyOf(page.url)
     aliases.set(keyOf(url), pageKey)
     queued.add(pageKey) // links to the final address shouldn't be queued again
 
     // The other order: C was fetched first, and R turns out to redirect to it.
     // That can only be known after fetching R, so keep the first copy only
     const repeat = pagesByKey.has(pageKey)
-    if (!repeat) pagesByKey.set(pageKey, result.page)
+    if (!repeat) pagesByKey.set(pageKey, page)
 
-    onPage({ page: result.page, depth, fetched, maxPages, waiting: queue.length, repeat })
+    onPage({ page, depth, fetched, maxPages, waiting: queue.length, repeat, requested: true })
 
     // Deepest level: keep the page, don't follow its links
     if (repeat || depth >= maxDepth) continue
 
-    for (const link of result.links) {
+    for (const link of links) {
       foundLinks.push(link)
-
-      const targetKey = keyOf(link.target)
-      if (queued.has(targetKey)) continue
-      queued.add(targetKey)
-      queue.push({ url: link.target, depth: depth + 1 })
+      if (!queued.has(keyOf(link.target))) addUrl(link.target, depth + 1)
     }
   }
 
@@ -145,6 +175,12 @@ function connectLinks (foundLinks, aliases, pagesByKey) {
   }
 
   return links
+}
+
+// A page that's in the graph but wasn't fetched, or was fetched and then found to be
+// out of scope. Its statusCode is kept if there was a response; its metadata never is.
+function outOfScopePage ({ url, requestedUrl = url, depth, statusCode = null, error }) {
+  return createPage({ url, requestedUrl, depth, statusCode, error, fetchStatus: FETCH_STATUS.OUT_OF_SCOPE })
 }
 
 // Normalized form of a url for comparing pages. Invalid urls compare as themselves.

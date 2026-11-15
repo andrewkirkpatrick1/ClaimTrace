@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are now handled; scope rules, robots.txt and rate limiting are being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, and social media, PDFs and paper sites are kept in the results without being fetched; robots.txt and rate limiting are being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -142,7 +142,8 @@ Each value comes from the first place that has it, and the title and date record
 - Urls are compared after normalizing (`src/url/normalizeUrl.js`), and are marked as seen when they're **queued**. Pages that link to each other in a loop, or a page linked from many places, are only fetched once. Two urls that redirect to the same page become one page.
 - **Every fetched page is kept**, including ones that couldn't be fetched (`failed`, `timedOut`, `notHtml`) or had no article (`noArticle`), so gaps in the trail stay visible. If the start page can't be fetched, the investigation is `failed`.
 - Pages at the deepest level are fetched for their title and date, but their links aren't followed.
-- The **page cap** (`--max-pages`, default 25) counts every fetch, failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
+- **Out-of-scope links** (see [Scope](#scope)) become pages with status `outOfScope` as soon as they're found. They're never requested or queued, so they don't use up the page cap, but the link to them is kept in the graph.
+- The **page cap** (`--max-pages`, default 25) counts every fetch (request made), failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
 - The result is an **Investigation** (status, times, pages fetched, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
 
 ```
@@ -153,6 +154,7 @@ Crawl: https://www.example.com/news/some-article
 Status:    done, 18 pages in 21.4s (19 fetched, depth 2, cap 25)
 Stopped:   page cap reached, 6 pages found but not visited
 Links:     22 between these pages
+Skipped:   2 out of scope (social media, pdfs, paper sites), kept as pages but not followed
 
 Depth 1
    2. [ok] City releases bridge inspection report
@@ -160,6 +162,21 @@ Depth 1
        City of Example | 2026-09-12 (schema:datePublished)
        from #1 "the inspection report says"
 ```
+
+### Scope
+
+v1 follows news articles and other web pages. `shouldFollow(url)` in `src/crawl/scope.js` decides from the url alone, with no request, what's out of scope:
+
+| Out of scope | Matched by | Example `error` |
+|---|---|---|
+| Social media | x.com, twitter.com, t.co, facebook.com, instagram.com, reddit.com, tiktok.com, youtube.com, youtu.be | `Out of scope: social media (x.com), not fetched` |
+| Academic papers | doi.org, arxiv.org | `Out of scope: academic paper (doi.org), not fetched` |
+| PDFs | the url's path ends in `.pdf` (any case; the `?query` is ignored) | `Out of scope: pdf, not fetched` |
+
+- A site matches its own domain and all its subdomains (`www.`, `m.`, `old.reddit.com`), but not look-alikes: the host must equal `x.com` or end in `.x.com`, so `notx.com` doesn't match.
+- PDFs whose url doesn't end in `.pdf` are still caught by `fetchHtml`'s content-type check, and come out as `notHtml`.
+- A link that only reaches an out-of-scope site **after a redirect** (a link shortener pointing at x.com) has to be fetched to find that out. That page is marked `outOfScope` (`reached through a redirect`), nothing from it is used, and its links aren't followed. That fetch counts toward the page cap.
+- If the **start url** is out of scope, nothing is requested and the investigation is `failed`.
 
 ### When a page can't be used
 
@@ -172,6 +189,7 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 | `failed` | couldn't be fetched | `Response failed: 404 Not Found`, `Fetch failed: site not found (ENOTFOUND)`, `Page too large: over 20,971,520 bytes` |
 | `timedOut` | the site took more than 10 s to answer or to send the whole page | `Timed out after 10 s` |
 | `notHtml` | the link leads to a PDF, image or other file, not a web page | `Not a web page: application/pdf` |
+| `outOfScope` | social media, a PDF or a paper site, not fetched (see [Scope](#scope)) | `Out of scope: social media (x.com), not fetched` |
 
 `fetchHtml` (`src/fetch/httpClient.js`) enforces the limits in `FETCH_LIMITS`:
 
@@ -196,7 +214,8 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 src/
 ├── cli.js                 entry point: reads urls, runs each through processPage, prints results
 ├── crawl/
-│   └── crawler.js         breadth-first crawl: depth, page cap, redirects, links between pages
+│   ├── crawler.js         breadth-first crawl: depth, page cap, redirects, links between pages
+│   └── scope.js           which links are out of scope (social media, pdfs, paper sites)
 ├── pipeline/
 │   └── processPage.js     fetch -> parse -> metadata -> body -> links for one url (returns data, never throws)
 ├── models/
@@ -231,7 +250,8 @@ examples/articles.txt      sample articles
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
-- **No politeness rules yet.** The crawler doesn't yet check robots.txt or wait between requests to the same site, and it still requests social media pages and PDFs, which are out of scope for v1. (PDFs are recognised and not downloaded, but the request is still made.) These are the next steps of Milestone 3.
+- **No politeness rules yet.** The crawler doesn't yet check robots.txt or wait between requests to the same site. These are the next steps of Milestone 3.
+- **The out-of-scope list is short and fixed.** Other social sites (LinkedIn, Threads, Bluesky...) and paper sites other than doi.org and arXiv are still fetched like any other page.
 
 ## Roadmap
 
@@ -241,7 +261,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap and timeouts done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts and scope done) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

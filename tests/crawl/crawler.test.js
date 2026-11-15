@@ -295,3 +295,122 @@ test('pages already reached through a redirect are not counted as unvisited', as
   assert.equal(investigation.unfollowed, 0)
   assert.equal(investigation.stopReason, 'complete')
 })
+
+/*************************************************************
+Scope: social media, pdfs and paper sites are kept as pages but
+never fetched.
+
+  A (start) -> B, TWEET, PDF, SHORT
+  B         -> TWEET (already found from A)
+  SHORT        a short link that redirects to x.com; its page links
+               to HIDDEN, which must never be fetched
+*************************************************************/
+function scopeWeb () {
+  const urls = {
+    start: 'https://a.example/start',
+    story: 'https://b.example/story',
+    tweet: 'https://x.com/someone/status/1',
+    pdf: 'https://gov.example/report.pdf',
+    short: 'https://short.example/xyz',
+    shortTarget: 'https://x.com/someone/status/2',
+    hidden: 'https://c.example/hidden'
+  }
+  const web = {
+    [urls.start]: { html: articleHtml('A', [urls.story, urls.tweet, urls.pdf, urls.short]) },
+    [urls.story]: { html: articleHtml('B', [urls.tweet]) },
+    [urls.short]: { html: articleHtml('X post', [urls.hidden]), finalUrl: urls.shortTarget },
+    [urls.hidden]: { html: articleHtml('Hidden') }
+  }
+  const requests = []
+  const getHtml = async url => {
+    requests.push(url)
+    const result = createFetchResult(url)
+    result.finalUrl = web[url].finalUrl ?? url
+    result.statusCode = 200
+    result.html = web[url].html
+    return result
+  }
+  const name = url => Object.keys(urls).find(key => urls[key] === url)
+  return { urls, getHtml, requests, name }
+}
+
+test('out-of-scope links become pages that are never requested', async () => {
+  const { urls, getHtml, requests, name } = scopeWeb()
+  const { pages, investigation } = await crawl(urls.start, { getHtml })
+
+  assert.deepEqual(requests, [urls.start, urls.story, urls.short])
+  assert.equal(investigation.pagesFetched, 3)
+
+  // Out-of-scope pages are recorded as soon as they're found, so they come before the queued ones
+  assert.deepEqual(pages.map(page => [name(page.url), page.depth, page.fetchStatus]), [
+    ['start', 0, 'ok'],
+    ['tweet', 1, 'outOfScope'],
+    ['pdf', 1, 'outOfScope'],
+    ['story', 1, 'ok'],
+    ['shortTarget', 1, 'outOfScope']
+  ])
+
+  const tweet = pages.find(page => page.url === urls.tweet)
+  assert.equal(tweet.error, 'Out of scope: social media (x.com), not fetched')
+  assert.equal(tweet.statusCode, null)
+  assert.equal(pages.find(page => page.url === urls.pdf).error, 'Out of scope: pdf, not fetched')
+})
+
+test('links to out-of-scope pages are kept, with one page per url', async () => {
+  const { urls, getHtml, name } = scopeWeb()
+  const { pages, links } = await crawl(urls.start, { getHtml })
+
+  assert.equal(pages.filter(page => page.url === urls.tweet).length, 1)
+  assert.deepEqual(links.map(link => `${name(link.source)} -> ${name(link.target)}`), [
+    'start -> story', 'start -> tweet', 'start -> pdf', 'start -> shortTarget',
+    'story -> tweet' // a second arrow to the tweet, but no second page
+  ])
+})
+
+test('out-of-scope pages don\'t use up the page cap or count as unfollowed', async () => {
+  const { urls, getHtml, requests, name } = scopeWeb()
+  const { pages, investigation } = await crawl(urls.start, { maxPages: 2, getHtml })
+
+  assert.deepEqual(requests, [urls.start, urls.story])
+  assert.deepEqual(pages.map(page => name(page.url)), ['start', 'tweet', 'pdf', 'story'])
+  assert.equal(investigation.pagesFetched, 2)
+  assert.equal(investigation.unfollowed, 1) // only the short link; the tweet and pdf were never going to be fetched
+})
+
+test('a redirect into an out-of-scope site is marked out of scope and its links aren\'t followed', async () => {
+  const { urls, getHtml, requests } = scopeWeb()
+  const { pages } = await crawl(urls.start, { getHtml })
+  const page = pages.find(page => page.url === urls.shortTarget)
+
+  assert.equal(page.fetchStatus, 'outOfScope')
+  assert.equal(page.requestedUrl, urls.short)
+  assert.equal(page.statusCode, 200) // it was fetched, so the response is known
+  assert.equal(page.title, null) //     but nothing from it is used
+  assert.equal(page.error, 'Out of scope: social media (x.com), reached through a redirect')
+  assert.ok(!requests.includes(urls.hidden), 'the x.com page\'s links are not followed')
+})
+
+test('an out-of-scope start page fails the investigation without any request', async () => {
+  const { urls, getHtml, requests } = scopeWeb()
+  const { investigation, pages, links } = await crawl(urls.tweet, { getHtml })
+
+  assert.deepEqual(requests, [])
+  assert.equal(investigation.status, 'failed')
+  assert.equal(investigation.pagesFetched, 0)
+  assert.deepEqual(pages.map(page => [page.url, page.fetchStatus]), [[urls.tweet, 'outOfScope']])
+  assert.deepEqual(links, [])
+})
+
+test('onPage reports out-of-scope pages without moving the fetch count', async () => {
+  const { urls, getHtml, name } = scopeWeb()
+  const updates = []
+  await crawl(urls.start, { getHtml, onPage: update => updates.push(update) })
+
+  assert.deepEqual(updates.map(update => [name(update.page.url), update.fetched, update.requested]), [
+    ['start', 1, true],
+    ['tweet', 1, false],
+    ['pdf', 1, false],
+    ['story', 2, true],
+    ['shortTarget', 3, true] // requested, then found to be out of scope
+  ])
+})

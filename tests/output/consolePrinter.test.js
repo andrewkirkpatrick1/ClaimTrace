@@ -173,3 +173,31 @@ test('printCrawlProgress writes one line to stderr', t => {
   assert.equal(error.mock.calls[1].arguments[0], '[12/25] depth 1  repeat     https://r.example/a')
 })
 
+test('printCrawlProgress shows - instead of a fetch number for pages that weren\'t requested', t => {
+  const error = t.mock.method(console, 'error', () => {})
+  const page = createPage({ url: 'https://x.com/someone/status/1', fetchStatus: FETCH_STATUS.OUT_OF_SCOPE })
+
+  printCrawlProgress({ page, depth: 1, fetched: 3, maxPages: 25, repeat: false, requested: false })
+
+  assert.equal(error.mock.calls[0].arguments[0], '[ -/25] depth 1  outOfScope https://x.com/someone/status/1')
+})
+
+test('printCrawl counts out-of-scope pages and shows why each one was skipped', t => {
+  const crawlResult = sampleCrawl()
+  crawlResult.pages.push(createPage({
+    url: 'https://x.com/someone/status/1',
+    depth: 1,
+    fetchStatus: FETCH_STATUS.OUT_OF_SCOPE,
+    error: 'Out of scope: social media (x.com), not fetched'
+  }))
+  const output = captureOutput(t, () => printCrawl(crawlResult))
+
+  assert.match(output, /Skipped: +1 out of scope \(social media, pdfs, paper sites\), kept as pages but not followed/)
+  assert.match(output, / +5\. \[outOfScope\] https:\/\/x\.com\/someone\/status\/1\n +Out of scope: social media \(x\.com\), not fetched/)
+})
+
+test('printCrawl leaves out the skipped line when nothing was out of scope', t => {
+  const output = captureOutput(t, () => printCrawl(sampleCrawl()))
+  assert.doesNotMatch(output, /Skipped:/)
+})
+
