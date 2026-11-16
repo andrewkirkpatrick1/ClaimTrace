@@ -1,0 +1,48 @@
+---
+title: ClaimTrace - database tables (src/db/schema.sql)
+---
+erDiagram
+    investigations ||--o{ pages : "finds"
+    pages ||--o{ links : "is source of"
+    pages ||--o{ links : "is target of"
+
+    investigations {
+        INTEGER id PK
+        TEXT start_url "NOT NULL"
+        INTEGER max_depth "NOT NULL"
+        INTEGER max_pages "NOT NULL"
+        INTEGER time_limit_ms "NOT NULL"
+        TEXT status "NOT NULL: running, done, failed"
+        TEXT started_at "NOT NULL, ISO time"
+        TEXT finished_at "null while running"
+        INTEGER pages_fetched "NOT NULL"
+        INTEGER unfollowed "NOT NULL"
+        INTEGER waited_ms "NOT NULL"
+        TEXT stop_reason "null while running"
+    }
+
+    pages {
+        INTEGER id PK
+        INTEGER investigation_id FK "NOT NULL, cascade delete"
+        TEXT url "NOT NULL, unique per investigation"
+        TEXT requested_url "NOT NULL"
+        INTEGER depth "NOT NULL"
+        TEXT fetch_status "NOT NULL"
+        INTEGER status_code "null: no response"
+        TEXT error
+        TEXT title "null when unknown"
+        TEXT title_source
+        TEXT site_name
+        TEXT author
+        TEXT date "null when unknown"
+        TEXT date_source
+    }
+
+    links {
+        INTEGER id PK
+        INTEGER source_page_id FK "NOT NULL, cascade delete"
+        INTEGER target_page_id FK "NOT NULL, cascade delete, indexed"
+        TEXT link_text "NOT NULL"
+        TEXT context_sentence "NOT NULL"
+        INTEGER is_internal "NOT NULL, 0 or 1"
+    }

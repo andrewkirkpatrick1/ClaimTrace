@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–3 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch) and saving the result as JSON. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–3 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch) and saving the result as JSON. Milestone 4, saving results to a database, is in progress. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -45,7 +45,7 @@ With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article 
 
 ## Getting started
 
-Requires [Node.js](https://nodejs.org) 20 or newer.
+Requires [Node.js](https://nodejs.org) 22.13 or newer (for its built-in SQLite).
 
 ```bash
 npm install
@@ -91,6 +91,7 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 
 - **Extraction** (`tests/extract/`) runs against small hand-written pages in `tests/fixtures/`, modeled on real ones: a regular article with every kind of link that should be skipped, a live blog, a page with no schema, and a page with no article. Real news pages aren't stored in the repo.
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
+- **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
 - **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls and `--json`.
 
 The cache tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR`), so your own `.cache/` is never changed.
@@ -129,7 +130,7 @@ flowchart LR
     D --> C[consolePrinter / jsonWriter]
 ```
 
-Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) · [crawling from one article](docs/diagrams/crawl-sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
+Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) · [crawling from one article](docs/diagrams/crawl-sequence-diagram.svg) · [database tables](docs/diagrams/database.svg) (Mermaid sources are next to them in `docs/diagrams/`).
 
 **Finding the article body** (`src/extract/findBody.js`)
 
@@ -392,6 +393,32 @@ A link means "links to", nothing more. Links point at pages by url because a url
 - An existing file is replaced. A crawl whose start page failed is still saved, since that's a result too.
 - If the file can't be written (a missing folder, no permission), the report is still printed, then the command explains why and exits with 1.
 
+### Database
+
+Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables and opening the database are done; saving crawls, reading them back and the CLI options come next.
+
+**Why SQLite.** SQLite keeps the whole database in one file, which ClaimTrace reads and writes directly: there's no database server to install or run, and Node includes it (`node:sqlite`, Node 22.13+), so it adds no dependency. Once ClaimTrace is a website, visitors reach the data through its server, which opens the file on its own disk, so one server and one file serve everyone. A setup with several servers, or a host with no disk that lasts, would need a database server such as Postgres instead. All database code stays in `src/db/` and its functions are async (although SQLite doesn't need it), so that change would stay there.
+
+**The tables** ([diagram](docs/diagrams/database.svg), SQL in `src/db/schema.sql`) hold the same data as the [JSON output](#json-output): one row per investigation, page and link, with columns named in snake_case (`start_url` for `startUrl`). Each rule below writes down something the crawler already guarantees, so a bug that breaks one makes the save fail instead of storing bad data:
+
+| Rule | Why |
+|---|---|
+| `pages.investigation_id` → `investigations`, `links.source_page_id` and `target_page_id` → `pages` (foreign keys) | a page can't belong to an investigation that doesn't exist, and a link can't point at a page that doesn't |
+| `ON DELETE CASCADE` | deleting an investigation deletes its pages, and deleting a page deletes the links to and from it |
+| `UNIQUE (investigation_id, url)` | a url appears once per crawl. The same url found by two investigations is two rows: each crawl keeps what it saw, since titles and dates change |
+| `UNIQUE (source_page_id, target_page_id)`, `CHECK (source_page_id != target_page_id)` | each link is kept once, and a page never links to itself |
+| `NOT NULL` only where there's always a value | title, author, date and the like can be `null`, meaning unknown, never guessed |
+| `STRICT` tables, `is_internal` is 0 or 1 | SQLite normally stores any value in any column; `STRICT` makes it check types. It has no true/false type |
+
+Links have no `investigation_id` of their own: a link belongs to its source page's investigation, and storing it twice would let the two disagree. Status values (`fetch_status`, `status`, `stop_reason`) aren't checked by the database, so the lists in `src/models/` stay the only place to change them. An index on `links.target_page_id` makes "links to this page" as quick to find as "links from this page".
+
+**Opening the database** (`openDatabase` in `src/db/database.js`):
+
+- Creates the file and its folder if they aren't there yet.
+- Turns on foreign keys. SQLite only enforces them on connections that ask (`PRAGMA foreign_keys = ON`), so every connection does.
+- Checks the schema version, a number SQLite stores in the file (`PRAGMA user_version`). A new database (version 0) gets the tables; one with the current version is used as it is; one made for a different version is refused with a message rather than guessed at.
+- Creates the tables and sets the version in one transaction, so a failure part way leaves an empty database, never half a schema.
+
 ### Crawler identity
 
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
@@ -431,6 +458,9 @@ src/
 │   ├── findBody.js        article text and its container element
 │   ├── findSources.js     content links with link text and context sentence
 │   └── text.js            shared text helpers
+├── db/
+│   ├── database.js        opens the SQLite database: creates it, turns on foreign keys, checks the schema version
+│   └── schema.sql         the tables: investigations, pages, links
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
@@ -438,7 +468,7 @@ src/
     ├── consolePrinter.js  readable terminal output
     └── jsonWriter.js      saves a crawl as a JSON file (--json)
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
-docs/diagrams/             class and sequence diagrams (Mermaid source + SVG)
+docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
 ```
 
@@ -470,7 +500,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
-| 4 | Save results to a database | Planned |
+| 4 | Save results to a database | In progress |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |
 | 7 | Connect front end and back end, with live progress | Planned |

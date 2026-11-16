@@ -4,6 +4,9 @@ node_modules/
 # Dev html cache (npm run cache:clear empties it)
 .cache/
 
+# Saved investigations (the SQLite database)
+data/
+
 # Local backups and OS files
 _pre-cleanup-backup.zip
 .DS_Store
