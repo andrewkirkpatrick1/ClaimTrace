@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { printArticle, printError, printResult, printTotals, printCrawl, printCrawlProgress } from '../../src/output/consolePrinter.js'
+import { printArticle, printError, printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait } from '../../src/output/consolePrinter.js'
 import { createInvestigation, finishInvestigation, STOP_REASON } from '../../src/models/investigation.js'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
@@ -180,6 +180,23 @@ test('printCrawlProgress shows - instead of a fetch number for pages that weren\
   printCrawlProgress({ page, depth: 1, fetched: 3, maxPages: 25, repeat: false, requested: false })
 
   assert.equal(error.mock.calls[0].arguments[0], '[ -/25] depth 1  outOfScope      https://x.com/someone/status/1')
+})
+
+test('printCrawlWait says why the crawl is pausing, for waits of 2 s or more', t => {
+  const error = t.mock.method(console, 'error', () => {})
+
+  printCrawlWait({ host: 'www.example.org', ms: 9800, crawlDelay: 10 })
+  printCrawlWait({ host: 'www.example.org', ms: 2000, crawlDelay: null })
+
+  assert.equal(error.mock.calls[0].arguments[0], '        waiting 9.8 s before the next request to www.example.org (its robots.txt asks for 10 s between requests)')
+  assert.equal(error.mock.calls[1].arguments[0], '        waiting 2.0 s before the next request to www.example.org')
+})
+
+test('printCrawlWait stays quiet for the usual short waits', t => {
+  const error = t.mock.method(console, 'error', () => {})
+  printCrawlWait({ host: 'www.example.org', ms: 999, crawlDelay: null })
+  printCrawlWait({ host: 'www.example.org', ms: 1999, crawlDelay: 2 })
+  assert.equal(error.mock.calls.length, 0)
 })
 
 test('printCrawl counts out-of-scope pages and shows why each one was skipped', t => {

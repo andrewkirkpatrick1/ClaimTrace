@@ -26,11 +26,13 @@ after(async () => {
 })
 
 // Runs `node src/cli.js ...args` and resolves with { code, stdout, stderr }.
-// The cache always points at a temporary folder so tests never touch .cache/
-function runCli (args) {
+// The cache always points at a temporary folder so tests never touch .cache/.
+// Every page comes from one local server, so the 1 s wait between requests
+// to the same host is turned off (CLAIMTRACE_MIN_DELAY_MS=0) unless env says otherwise.
+function runCli (args, env = {}) {
   return new Promise(resolve => {
     const child = spawn(process.execPath, [CLI, ...args], {
-      env: { ...process.env, CLAIMTRACE_CACHE_DIR: path.join(tempDir, 'cache') }
+      env: { ...process.env, CLAIMTRACE_CACHE_DIR: path.join(tempDir, 'cache'), CLAIMTRACE_MIN_DELAY_MS: '0', ...env }
     })
     let stdout = ''
     let stderr = ''
@@ -160,6 +162,32 @@ test('--depth follows the site\'s robots.txt, reading it once', async () => {
   assert.match(stdout, /Skipped: +1 blocked by robots\.txt/)
   assert.match(stdout, /\(3 fetched, depth 1, cap 25\)/)
   assert.match(stderr, /^\[ -\/25\] depth 1  blockedByRobots .*\/crawl\/c$/m)
+})
+
+test('--depth waits between requests to the same site', async () => {
+  const site = await startCrawlSite()
+  const started = []
+  for (const path of ['/crawl/start', '/crawl/b']) {
+    const body = site.routes[path].body
+    site.routes[path] = (req, res) => {
+      started.push(performance.now())
+      res.writeHead(200, { 'Content-Type': 'text/html' })
+      res.end(body)
+    }
+  }
+  // the real 1 s wait; --max-pages 2 keeps it to one wait
+  const { code } = await runCli(['--depth', '1', '--max-pages', '2', site.url('/crawl/start')], { CLAIMTRACE_MIN_DELAY_MS: '1000' })
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.equal(started.length, 2)
+  assert.ok(started[1] - started[0] >= 950, `${Math.round(started[1] - started[0])} ms between requests`)
+})
+
+test('a bad CLAIMTRACE_MIN_DELAY_MS exits 1 with a message', async () => {
+  const { code, stderr } = await runCli(['--depth', '1', 'https://a.example/'], { CLAIMTRACE_MIN_DELAY_MS: 'fast' })
+  assert.equal(code, 1)
+  assert.match(stderr, /CLAIMTRACE_MIN_DELAY_MS must be a whole number 0 or more/)
 })
 
 test('--max-pages caps the crawl and reports what was left', async () => {

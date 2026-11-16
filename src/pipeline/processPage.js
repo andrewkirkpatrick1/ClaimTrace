@@ -19,11 +19,13 @@ Functionality: Runs one url through the whole pipeline and returns
 IN:  url
      getHtml - function used to get html (fetchHtml by default, or getCachedHtml)
      depth   - links away from the starting article, stored on the page (default 0)
-OUT: { page, links, body, summary }
-     page    - Page (see models/page.js)
-     links   - Links found in the article body ([] unless fetchStatus is ok)
-     body    - findBody result { text, element, method }, null unless ok
-     summary - findSources summary of kept and skipped links, null unless ok
+OUT: { page, links, body, summary, fromCache }
+     page      - Page (see models/page.js)
+     links     - Links found in the article body ([] unless fetchStatus is ok)
+     body      - findBody result { text, element, method }, null unless ok
+     summary   - findSources summary of kept and skipped links, null unless ok
+     fromCache - true when the html came from the dev cache, so no request
+                 was sent (the crawler's rate limiter doesn't count it)
 *************************************************************/
 export async function processPage (url, { getHtml = fetchHtml, depth = 0 } = {}) {
   try {
@@ -41,6 +43,11 @@ export async function processPage (url, { getHtml = fetchHtml, depth = 0 } = {})
 
 async function runPipeline (url, getHtml, depth) {
   const fetchResult = await getHtml(url)
+  return { ...readPage(url, fetchResult, depth), fromCache: fetchResult.fromCache === true }
+}
+
+// Everything after the fetch: turns the fetch result into a page and its links
+function readPage (url, fetchResult, depth) {
   const pageInfo = {
     url: fetchResult.finalUrl ?? url,
     requestedUrl: url,
@@ -75,5 +82,5 @@ async function runPipeline (url, getHtml, depth) {
 
 // Result for a page with no article: nothing to follow
 function pageOnly (page) {
-  return { page, links: [], body: null, summary: null }
+  return { page, links: [], body: null, summary: null, fromCache: false }
 }

@@ -118,3 +118,16 @@ test('never throws: unexpected errors become a failed page', async () => {
   assert.equal(page.depth, 1)
   assert.deepEqual(links, [])
 })
+
+test('fromCache says whether the html came from the dev cache', async () => {
+  const fetched = await processPage(ARTICLE_URL, { getHtml: fakeGetHtml({ [ARTICLE_URL]: { fixture: 'article.html' } }) })
+  assert.equal(fetched.fromCache, false)
+
+  const cachedGetHtml = async url => ({ ...await fakeGetHtml({ [ARTICLE_URL]: { fixture: 'article.html' } })(url), fromCache: true })
+  const cached = await processPage(ARTICLE_URL, { getHtml: cachedGetHtml })
+  assert.equal(cached.fromCache, true)
+  assert.equal(cached.page.fetchStatus, FETCH_STATUS.OK)
+
+  const failed = await processPage('https://gone.example/', { getHtml: fakeGetHtml({}) })
+  assert.equal(failed.fromCache, false)
+})

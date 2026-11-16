@@ -3,6 +3,7 @@ import { fetchHtml } from '../fetch/httpClient.js'
 import { normalizeUrl } from '../url/normalizeUrl.js'
 import { shouldFollow } from './scope.js'
 import { createRobotsChecker } from './robotsChecker.js'
+import { createRateLimiter } from './rateLimiter.js'
 import { createPage, wasFetched, FETCH_STATUS } from '../models/page.js'
 import {
   createInvestigation,
@@ -14,7 +15,7 @@ import {
 export const CRAWL_DEFAULTS = Object.freeze({ maxDepth: 2, maxPages: 25 })
 
 /*************************************************************
-crawl(startUrl, { maxDepth, maxPages, getHtml, robots, onPage })
+crawl(startUrl, { maxDepth, maxPages, getHtml, robots, rateLimiter, onPage, onWait })
 Functionality: Breadth-first crawl from one article. Visits the start
   page (depth 0), then every page it links to (depth 1), then the
   pages those link to (depth 2), until maxDepth or the page cap.
@@ -39,17 +40,25 @@ Functionality: Breadth-first crawl from one article. Visits the start
     be read, becomes a page with status blockedByRobots, isn't fetched
     and doesn't use up the page cap. A redirect onto a disallowed page
     is marked the same way after the fetch.
+  - Requests to the same host are spaced out (see rateLimiter.js): at
+    least 1 s apart, or the site's robots.txt Crawl-delay if longer.
+    Pages read from the dev cache weren't requested, so they don't
+    count and don't wait.
 
 IN:  startUrl
-     maxDepth - links away from the start to go (default 2)
-     maxPages - most pages to fetch (default 25)
-     getHtml  - how to get html: fetchHtml (default) or getCachedHtml
-     robots   - robots.txt checker (default a new createRobotsChecker(),
-                which downloads robots.txt files; tests pass a fake)
-     onPage   - called after each page, for progress updates:
-                { page, depth, fetched, maxPages, waiting, repeat, requested }
-                requested is false for pages that were never fetched
-                (out of scope or blocked by robots.txt)
+     maxDepth    - links away from the start to go (default 2)
+     maxPages    - most pages to fetch (default 25)
+     getHtml     - how to get html: fetchHtml (default) or getCachedHtml
+     robots      - robots.txt checker (default a new createRobotsChecker(),
+                   which downloads robots.txt files; tests pass a fake)
+     rateLimiter - spaces out requests to each host (default a new
+                   createRateLimiter(); tests pass a fake that never waits)
+     onPage      - called after each page, for progress updates:
+                   { page, depth, fetched, maxPages, waiting, repeat, requested }
+                   requested is false for pages that were never fetched
+                   (out of scope or blocked by robots.txt)
+     onWait      - called just before waiting for a host, for progress
+                   updates: { url, host, ms, crawlDelay }
 OUT: { investigation, pages, links }
      investigation - Investigation with status, times and crawl stats
      pages         - every page visited, in the order visited
@@ -61,7 +70,9 @@ export async function crawl (startUrl, options = {}) {
     maxPages = CRAWL_DEFAULTS.maxPages,
     getHtml = fetchHtml,
     robots = createRobotsChecker(), // a new one per crawl, so robots.txt is read fresh each time
-    onPage = () => {}
+    rateLimiter = createRateLimiter(),
+    onPage = () => {},
+    onWait = () => {}
   } = options
   checkLimits(maxDepth, maxPages)
 
@@ -115,8 +126,18 @@ export async function crawl (startUrl, options = {}) {
       continue
     }
 
+    // Wait our turn for this host, then fetch
+    await rateLimiter.wait(url, { crawlDelay: permission.crawlDelay, onWait })
     const result = await processPage(url, { getHtml, depth })
     fetched++
+
+    // The request reached the site that was asked for and, after a redirect, the
+    // one it ended on: both wait before their next request. A page from the dev
+    // cache was never requested, so it doesn't make anyone wait.
+    if (!result.fromCache) {
+      rateLimiter.record(url)
+      rateLimiter.record(result.page.url)
+    }
 
     const { page, links } = await checkFinalUrl(result, url, robots)
 

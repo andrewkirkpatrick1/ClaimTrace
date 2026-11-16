@@ -9,6 +9,11 @@ export const ROBOTS_LIMITS = Object.freeze({
   maxBytes: 500 * 1024
 })
 
+// The longest Crawl-delay ClaimTrace will wait between requests. One site
+// asking for 30 s would use up most of the ~1 minute a whole crawl should
+// take, so a site asking for more is skipped instead (see rateLimiter.js).
+export const MAX_CRAWL_DELAY_SECONDS = 10
+
 /*************************************************************
 fetchRobotsTxt(robotsUrl)
 Downloads one robots.txt. Any content type is read: some sites answer
@@ -36,6 +41,7 @@ Functionality: Answers "may ClaimTraceBot fetch this url?" for a whole
     429, 5xx            the site is overloaded or broken: skip the site
     no response         unreachable or timed out: skip the site
     too large           skip the site
+    Crawl-delay > 10 s  skip the site: we can't wait that long
 
   Skipping is the safe choice: the standard says that when robots.txt
   can't be read, a crawler must assume everything is disallowed.
@@ -108,6 +114,9 @@ async function loadPolicy (robotsUrl, getRobotsTxt, botName) {
   }
 
   const { rules, crawlDelay } = rulesFor(parseRobotsTxt(text ?? ''), botName)
+  if (crawlDelay !== null && crawlDelay > MAX_CRAWL_DELAY_SECONDS) {
+    return skipSite(`robots.txt asks for ${crawlDelay} s between requests, ClaimTrace waits at most ${MAX_CRAWL_DELAY_SECONDS} s`)
+  }
   return { skipSite: false, rules, crawlDelay }
 }
 

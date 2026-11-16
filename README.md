@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, and each site's robots.txt is followed; rate limiting is being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, and requests to the same site are spaced at least a second apart. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -56,7 +56,7 @@ npm run crawl -- https://www.example.com/news/some-article
 npm start -- --depth 1 --max-pages 10 https://www.example.com/news/some-article
 ```
 
-> Until rate limiting lands (Milestone 3, step 5), keep crawls small with `--max-pages` and use `--cache` when re-running, so sites aren't hit repeatedly.
+> Crawls wait at least 1 second between requests to the same site (see [Rate limiting](#rate-limiting)), so a crawl of many pages on one site takes a little while. Use `--cache` when re-running: pages from the cache aren't requested, so they don't wait.
 
 ### Dev cache
 
@@ -143,6 +143,7 @@ Each value comes from the first place that has it, and the title and date record
 - **Every fetched page is kept**, including ones that couldn't be fetched (`failed`, `timedOut`, `notHtml`) or had no article (`noArticle`), so gaps in the trail stay visible. If the start page can't be fetched, the investigation is `failed`.
 - Pages at the deepest level are fetched for their title and date, but their links aren't followed.
 - **robots.txt** is checked right before each page is fetched (see [robots.txt](#robotstxt)). Pages it disallows become pages with status `blockedByRobots`, aren't requested and don't use up the page cap.
+- **Rate limiting** (see [Rate limiting](#rate-limiting)): before each fetch, the crawler waits until at least 1 second has passed since its last request to that host finished, or longer if robots.txt asks for it.
 - **Out-of-scope links** (see [Scope](#scope)) become pages with status `outOfScope` as soon as they're found. They're never requested or queued, so they don't use up the page cap, but the link to them is kept in the graph.
 - The **page cap** (`--max-pages`, default 25) counts every fetch (request made), failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
 - The result is an **Investigation** (status, times, pages fetched, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
@@ -186,7 +187,7 @@ A site's `/robots.txt` says which parts of it crawlers may visit. ClaimTrace rea
 
 - **Which rules apply:** groups for `ClaimTraceBot` (any case) if there are any, otherwise the `*` groups. The two are never mixed: a site with rules just for ClaimTraceBot has said everything it wants to say to us.
 - **Which rule wins:** the longest matching pattern, so `Allow: /private/press/` beats `Disallow: /private/`. On a tie, Allow wins. `*` matches anything, and `$` at the end means "the url ends here". The query string is matched too (`Disallow: /search?`).
-- **`Crawl-delay`** isn't in the standard, but it's read and kept for rate limiting (step 5).
+- **`Crawl-delay`** isn't in the standard, but many sites use it to ask for seconds between requests. It's read and used for [rate limiting](#rate-limiting); if several groups apply, the longest delay is used.
 
 `src/crawl/robotsChecker.js` downloads each site's robots.txt **once per crawl**, the first time one of its pages is about to be fetched. A site is one origin (protocol + host + port), so `http://`, `https://` and `www.` each have their own file. What the response means:
 
@@ -195,10 +196,32 @@ A site's `/robots.txt` says which parts of it crawlers may visit. ClaimTrace rea
 | 2xx | its rules are used |
 | 4xx (404, 403...) | no rules: everything is allowed |
 | 429, 5xx, unreachable, timed out, over 500 KiB | the whole site is skipped: the standard says to assume everything is disallowed when robots.txt can't be read |
+| 2xx with a `Crawl-delay` over 10 s | the whole site is skipped: waiting that long between pages would use up most of a crawl's time |
 
 The page's `error` says why it was blocked, e.g. `Blocked by robots.txt (Disallow: /private/), not fetched` or `Site skipped: robots.txt answered 503, not fetched`. A link that only reaches a disallowed page **after a redirect** is fetched (fetch follows redirects by itself), then marked `blockedByRobots` with nothing from it used. If the **start url** is disallowed, nothing is fetched and the investigation is `failed`.
 
 robots.txt is always downloaded live, even with `--cache`.
+
+### Rate limiting
+
+A crawler can send requests much faster than a person clicking links, so ClaimTrace slows itself down for each site. `src/crawl/rateLimiter.js` remembers when the last request to each host finished, and makes the next request to that host wait:
+
+- **At least 1 second**, or the site's robots.txt `Crawl-delay` if that's longer (`Crawl-delay: 5` = 5 s). A `Crawl-delay` over 10 s skips the site instead (see the table above).
+- **Measured from when the last request finished**, not when it started, so a site that took 8 s to answer still gets its full second of rest.
+- **Per host:** `www.example.com` and `example.com` wait separately; `http` and `https` on the same host share one wait. Requests to different hosts don't wait for each other, so a crawl that moves between sites barely waits at all.
+- After a **redirect**, both the host asked for and the host it ended on wait before their next request.
+- Pages from the **dev cache** weren't requested, so they don't count and don't wait. Pages that are out of scope or blocked by robots.txt aren't requested either.
+- robots.txt downloads aren't spaced out: there's one per site, before its Crawl-delay is known.
+
+Waits of 2 s or more get a line in the progress output, so a long Crawl-delay doesn't look like the crawl froze:
+
+```
+[ 4/25] depth 1  ok              https://www.example.org/news/one
+        waiting 9.8 s before the next request to www.example.org (its robots.txt asks for 10 s between requests)
+[ 5/25] depth 1  ok              https://www.example.org/news/two
+```
+
+The clock and the sleep are passed in, so the tests check every wait with a fake clock and never really sleep. The CLI tests turn the 1 s wait off with `CLAIMTRACE_MIN_DELAY_MS=0` (all their pages come from one local server), except one test that checks the real wait happens.
 
 ### When a page can't be used
 
@@ -240,7 +263,8 @@ src/
 │   ├── crawler.js         breadth-first crawl: depth, page cap, redirects, links between pages
 │   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)
 │   ├── robots.js          robots.txt parser and matcher (no network)
-│   └── robotsChecker.js   downloads robots.txt once per site and answers "may we fetch this?"
+│   ├── robotsChecker.js   downloads robots.txt once per site and answers "may we fetch this?"
+│   └── rateLimiter.js     waits between requests to the same host (1 s, or the site's Crawl-delay)
 ├── pipeline/
 │   └── processPage.js     fetch -> parse -> metadata -> body -> links for one url (returns data, never throws)
 ├── models/
@@ -275,7 +299,9 @@ examples/articles.txt      sample articles
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
-- **No rate limiting yet.** The crawler doesn't yet wait between requests to the same site. That's the next step of Milestone 3.
+- **Rate limiting limits:**
+  - A redirect that passes through a third host on the way isn't spaced out for that host.
+  - Article mode (no `--depth`) doesn't wait between the urls you give it, or check robots.txt and scope: it only reads the pages you asked for.
 - **robots.txt limits:**
   - Each redirect hop isn't checked before it's requested, only the final page after it's fetched (then nothing from it is used).
   - Percent-encoded characters aren't normalized before matching, so `/caf%C3%A9` and a pattern written `/café` don't match.
@@ -291,7 +317,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope and robots.txt done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt and rate limiting done) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

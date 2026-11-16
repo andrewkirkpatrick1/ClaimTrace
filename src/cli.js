@@ -4,7 +4,8 @@ import { fetchHtml } from './fetch/httpClient.js'
 import { getCachedHtml } from './fetch/htmlCache.js'
 import { processPage } from './pipeline/processPage.js'
 import { crawl, CRAWL_DEFAULTS } from './crawl/crawler.js'
-import { printResult, printTotals, printCrawl, printCrawlProgress } from './output/consolePrinter.js'
+import { createRateLimiter, RATE_LIMITS } from './crawl/rateLimiter.js'
+import { printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait } from './output/consolePrinter.js'
 
 const USAGE = `Usage:
   node src/cli.js [--cache] <url> [more urls...]
@@ -29,6 +30,16 @@ function readWholeNumber (text, name, min) {
     return null
   }
   return number
+}
+
+// CLAIMTRACE_MIN_DELAY_MS changes the 1 s wait between requests to one host.
+// It's for the tests, whose pages all come from one local server on this
+// computer; real crawls should leave it alone. Returns null (with an error)
+// if it's set to something that isn't a whole number.
+function readMinDelay () {
+  const text = process.env.CLAIMTRACE_MIN_DELAY_MS
+  if (text === undefined) return RATE_LIMITS.minDelayMs
+  return readWholeNumber(text, 'CLAIMTRACE_MIN_DELAY_MS', 0)
 }
 
 // Reads urls from a text file: one per line, skipping blank lines and # comments
@@ -90,10 +101,15 @@ async function main () {
     const maxPages = values['max-pages'] === undefined
       ? CRAWL_DEFAULTS.maxPages
       : readWholeNumber(values['max-pages'], '--max-pages', 1)
-    if (maxDepth === null || maxPages === null) return
+    const minDelayMs = readMinDelay()
+    if (maxDepth === null || maxPages === null || minDelayMs === null) return
+
+    // One rate limiter for the whole run, so crawling two urls in a row
+    // doesn't send a second crawl's first request straight after the first's last
+    const rateLimiter = createRateLimiter({ minDelayMs })
 
     for (const url of urls) {
-      const result = await crawl(url, { maxDepth, maxPages, getHtml, onPage: printCrawlProgress })
+      const result = await crawl(url, { maxDepth, maxPages, getHtml, rateLimiter, onPage: printCrawlProgress, onWait: printCrawlWait })
       printCrawl(result)
     }
     return

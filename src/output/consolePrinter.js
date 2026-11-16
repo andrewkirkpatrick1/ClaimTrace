@@ -111,6 +111,24 @@ export function printCrawlProgress ({ page, depth, fetched, maxPages, repeat, re
   console.error(`${counter} depth ${depth}  ${status.padEnd(STATUS_WIDTH)} ${page.requestedUrl}`)
 }
 
+// Waits shorter than this happen all the time (1 s between pages on one site)
+// and aren't worth a line; longer ones would look like the crawl had frozen
+const LONG_WAIT_MS = 2000
+
+/*************************************************************
+printCrawlWait({ host, ms, crawlDelay })
+Functionality: Says why a crawl is pausing, when the pause is long
+  enough to notice (2 s or more). Written to stderr with the progress
+  lines. Long waits come from a site's robots.txt Crawl-delay.
+
+          waiting 9.8 s before the next request to www.example.org (its robots.txt asks for 10 s between requests)
+*************************************************************/
+export function printCrawlWait ({ host, ms, crawlDelay }) {
+  if (ms < LONG_WAIT_MS) return
+  const reason = crawlDelay === null ? '' : ` (its robots.txt asks for ${crawlDelay} s between requests)`
+  console.error(`        waiting ${(ms / 1000).toFixed(1)} s before the next request to ${host}${reason}`)
+}
+
 /*************************************************************
 printCrawl({ investigation, pages, links })
 Functionality: Prints a crawl's results: a summary of the run, then

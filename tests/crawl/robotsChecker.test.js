@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createRobotsChecker, fetchRobotsTxt, ROBOTS_LIMITS } from '../../src/crawl/robotsChecker.js'
+import { createRobotsChecker, fetchRobotsTxt, ROBOTS_LIMITS, MAX_CRAWL_DELAY_SECONDS } from '../../src/crawl/robotsChecker.js'
 import { startServer } from '../helpers.js'
 
 // A getRobotsTxt that answers from a table of robots.txt urls, and records every request
@@ -122,6 +122,21 @@ test('a robots.txt that can\'t be downloaded skips the whole site', async () => 
 test('a getRobotsTxt that throws skips the site instead of crashing', async () => {
   const robots = createRobotsChecker({ getRobotsTxt: async () => { throw new Error('boom') } })
   assert.deepEqual(await robots.check('https://a.example/x'), { allowed: false, reason: 'Site skipped: robots.txt couldn\'t be read (boom)' })
+})
+
+test('a Crawl-delay up to 10 s is passed on; a longer one skips the whole site', async () => {
+  const { getRobotsTxt } = fakeGetRobotsTxt({
+    'https://ten.example/robots.txt': file('User-agent: *\nCrawl-delay: 10'),
+    'https://thirty.example/robots.txt': file('User-agent: *\nDisallow: /private\nCrawl-delay: 30')
+  })
+  const robots = createRobotsChecker({ getRobotsTxt })
+
+  assert.equal(MAX_CRAWL_DELAY_SECONDS, 10)
+  assert.deepEqual(await robots.check('https://ten.example/story'), { allowed: true, crawlDelay: 10 })
+  assert.deepEqual(await robots.check('https://thirty.example/story'), {
+    allowed: false,
+    reason: 'Site skipped: robots.txt asks for 30 s between requests, ClaimTrace waits at most 10 s'
+  })
 })
 
 test('an invalid url is let through for processPage to record as failed', async () => {

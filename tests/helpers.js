@@ -94,3 +94,14 @@ robots.txt pass it, so they never try to reach a real site.
 export const allowAllRobots = Object.freeze({
   check: async () => ({ allowed: true, crawlDelay: null })
 })
+
+/*************************************************************
+noWaiting
+A rate limiter (see src/crawl/rateLimiter.js) that never waits.
+Crawler tests that aren't about rate limiting pass it, so they don't
+really sleep between pages on the same host.
+*************************************************************/
+export const noWaiting = Object.freeze({
+  wait: async () => 0,
+  record: () => {}
+})
