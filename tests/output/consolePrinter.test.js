@@ -169,8 +169,8 @@ test('printCrawlProgress writes one line to stderr', t => {
   printCrawlProgress({ page, depth: 1, fetched: 3, maxPages: 25, repeat: false })
   printCrawlProgress({ page, depth: 1, fetched: 12, maxPages: 25, repeat: true })
 
-  assert.equal(error.mock.calls[0].arguments[0], '[ 3/25] depth 1  ok         https://r.example/a')
-  assert.equal(error.mock.calls[1].arguments[0], '[12/25] depth 1  repeat     https://r.example/a')
+  assert.equal(error.mock.calls[0].arguments[0], '[ 3/25] depth 1  ok              https://r.example/a')
+  assert.equal(error.mock.calls[1].arguments[0], '[12/25] depth 1  repeat          https://r.example/a')
 })
 
 test('printCrawlProgress shows - instead of a fetch number for pages that weren\'t requested', t => {
@@ -179,7 +179,7 @@ test('printCrawlProgress shows - instead of a fetch number for pages that weren\
 
   printCrawlProgress({ page, depth: 1, fetched: 3, maxPages: 25, repeat: false, requested: false })
 
-  assert.equal(error.mock.calls[0].arguments[0], '[ -/25] depth 1  outOfScope https://x.com/someone/status/1')
+  assert.equal(error.mock.calls[0].arguments[0], '[ -/25] depth 1  outOfScope      https://x.com/someone/status/1')
 })
 
 test('printCrawl counts out-of-scope pages and shows why each one was skipped', t => {
@@ -192,8 +192,22 @@ test('printCrawl counts out-of-scope pages and shows why each one was skipped', 
   }))
   const output = captureOutput(t, () => printCrawl(crawlResult))
 
-  assert.match(output, /Skipped: +1 out of scope \(social media, pdfs, paper sites\), kept as pages but not followed/)
+  assert.match(output, /Skipped: +1 out of scope \(social media, pdfs, paper sites\); kept as pages, not followed/)
   assert.match(output, / +5\. \[outOfScope\] https:\/\/x\.com\/someone\/status\/1\n +Out of scope: social media \(x\.com\), not fetched/)
+})
+
+test('printCrawl counts robots.txt blocks on the skipped line too', t => {
+  const crawlResult = sampleCrawl()
+  const blocked = url => createPage({ url, depth: 1, fetchStatus: FETCH_STATUS.BLOCKED_BY_ROBOTS, error: 'Blocked by robots.txt (Disallow: /private/), not fetched' })
+  crawlResult.pages.push(blocked('https://b.example/private/1'), blocked('https://b.example/private/2'))
+
+  const output = captureOutput(t, () => printCrawl(crawlResult))
+  assert.match(output, /Skipped: +2 blocked by robots\.txt; kept as pages, not followed/)
+  assert.match(output, /\[blockedByRobots\] https:\/\/b\.example\/private\/1\n +Blocked by robots\.txt \(Disallow: \/private\/\), not fetched/)
+
+  crawlResult.pages.push(createPage({ url: 'https://x.com/a', depth: 1, fetchStatus: FETCH_STATUS.OUT_OF_SCOPE, error: 'Out of scope' }))
+  const both = captureOutput(t, () => printCrawl(crawlResult))
+  assert.match(both, /Skipped: +1 out of scope \(social media, pdfs, paper sites\), 2 blocked by robots\.txt; kept/)
 })
 
 test('printCrawl leaves out the skipped line when nothing was out of scope', t => {

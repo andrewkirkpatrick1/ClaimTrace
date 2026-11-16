@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { crawl, CRAWL_DEFAULTS } from '../../src/crawl/crawler.js'
+import { createRobotsChecker } from '../../src/crawl/robotsChecker.js'
 import { createFetchResult } from '../../src/fetch/httpClient.js'
-import { articleHtml } from '../helpers.js'
+import { articleHtml, allowAllRobots } from '../helpers.js'
 
 /*************************************************************
 A fake "web" of pages, so the crawler can be tested without the internet.
@@ -70,7 +71,7 @@ const nameOf = url => Object.keys(URL).find(name => URL[name] === url)
 
 test('depth 2: visits every reachable page breadth-first, each at its depth', async () => {
   const { getHtml } = fakeGetHtml()
-  const { pages } = await crawl(URL.A, { maxDepth: 2, getHtml })
+  const { pages } = await crawl(URL.A, { maxDepth: 2, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(pages.map(page => [nameOf(page.url), page.depth]), [
     ['A', 0],
@@ -81,7 +82,7 @@ test('depth 2: visits every reachable page breadth-first, each at its depth', as
 
 test('keeps failed and non-article pages, with their status', async () => {
   const { getHtml } = fakeGetHtml()
-  const { pages } = await crawl(URL.A, { getHtml })
+  const { pages } = await crawl(URL.A, { getHtml, robots: allowAllRobots })
   const statusOf = name => pages.find(page => page.url === URL[name]).fetchStatus
 
   assert.equal(statusOf('X'), 'failed')
@@ -91,7 +92,7 @@ test('keeps failed and non-article pages, with their status', async () => {
 
 test('fetches every url at most once, despite loops and repeated links', async () => {
   const { getHtml, requests } = fakeGetHtml()
-  await crawl(URL.A, { getHtml })
+  await crawl(URL.A, { getHtml, robots: allowAllRobots })
 
   assert.deepEqual(requests, [URL.A, URL.B, URL.C, URL.X, URL.R, URL.D, URL.E, URL.F])
   assert.equal(new Set(requests).size, requests.length, 'no url requested twice')
@@ -99,7 +100,7 @@ test('fetches every url at most once, despite loops and repeated links', async (
 
 test('links only connect visited pages, follow redirects and are not repeated', async () => {
   const { getHtml } = fakeGetHtml()
-  const { links } = await crawl(URL.A, { getHtml })
+  const { links } = await crawl(URL.A, { getHtml, robots: allowAllRobots })
 
   assert.deepEqual(edgesOf(links), [
     'A -> B', 'A -> C', 'A -> X', // A -> R became A -> C, which is already there
@@ -111,7 +112,7 @@ test('links only connect visited pages, follow redirects and are not repeated', 
 
 test('links keep their text and context sentence', async () => {
   const { getHtml } = fakeGetHtml()
-  const { links } = await crawl(URL.A, { getHtml })
+  const { links } = await crawl(URL.A, { getHtml, robots: allowAllRobots })
   const aToB = links[0]
 
   assert.equal(aToB.linkText, 'see source 1')
@@ -121,7 +122,7 @@ test('links keep their text and context sentence', async () => {
 
 test('depth 1: visits the start page and the pages it links to', async () => {
   const { getHtml } = fakeGetHtml()
-  const { pages, links } = await crawl(URL.A, { maxDepth: 1, getHtml })
+  const { pages, links } = await crawl(URL.A, { maxDepth: 1, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(pages.map(page => nameOf(page.url)), ['A', 'B', 'C', 'X'])
   assert.deepEqual(edgesOf(links), ['A -> B', 'A -> C', 'A -> X'])
@@ -129,7 +130,7 @@ test('depth 1: visits the start page and the pages it links to', async () => {
 
 test('depth 0: only the start page, with no links', async () => {
   const { getHtml, requests } = fakeGetHtml()
-  const { pages, links, investigation } = await crawl(URL.A, { maxDepth: 0, getHtml })
+  const { pages, links, investigation } = await crawl(URL.A, { maxDepth: 0, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(pages.map(page => nameOf(page.url)), ['A'])
   assert.deepEqual(links, [])
@@ -139,7 +140,7 @@ test('depth 0: only the start page, with no links', async () => {
 
 test('a finished crawl records its results on the investigation', async () => {
   const { getHtml } = fakeGetHtml()
-  const { investigation } = await crawl(URL.A, { getHtml })
+  const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots })
 
   assert.equal(investigation.startUrl, URL.A)
   assert.equal(investigation.status, 'done')
@@ -151,7 +152,7 @@ test('a finished crawl records its results on the investigation', async () => {
 
 test('the page cap stops the crawl and counts what was left unvisited', async () => {
   const { getHtml, requests } = fakeGetHtml()
-  const { investigation, pages, links } = await crawl(URL.A, { maxPages: 3, getHtml })
+  const { investigation, pages, links } = await crawl(URL.A, { maxPages: 3, getHtml, robots: allowAllRobots })
 
   assert.equal(requests.length, 3)
   assert.deepEqual(pages.map(page => nameOf(page.url)), ['A', 'B', 'C'])
@@ -162,13 +163,13 @@ test('the page cap stops the crawl and counts what was left unvisited', async ()
 
 test('failed fetches count toward the page cap', async () => {
   const { getHtml, requests } = fakeGetHtml()
-  await crawl(URL.A, { maxPages: 4, getHtml })
+  await crawl(URL.A, { maxPages: 4, getHtml, robots: allowAllRobots })
   assert.deepEqual(requests.slice(-1), [URL.X])
 })
 
 test('a start page that can\'t be fetched fails the investigation', async () => {
   const { getHtml } = fakeGetHtml()
-  const { investigation, pages, links } = await crawl(URL.X, { getHtml })
+  const { investigation, pages, links } = await crawl(URL.X, { getHtml, robots: allowAllRobots })
 
   assert.equal(investigation.status, 'failed')
   assert.equal(pages.length, 1)
@@ -178,7 +179,7 @@ test('a start page that can\'t be fetched fails the investigation', async () => 
 
 test('a start page that times out fails the investigation too', async () => {
   const { getHtml } = fakeGetHtml()
-  const { investigation, pages } = await crawl(URL.S, { getHtml })
+  const { investigation, pages } = await crawl(URL.S, { getHtml, robots: allowAllRobots })
 
   assert.equal(investigation.status, 'failed')
   assert.equal(pages[0].fetchStatus, 'timedOut')
@@ -186,7 +187,7 @@ test('a start page that times out fails the investigation too', async () => {
 
 test('an invalid start url fails the investigation instead of throwing', async () => {
   const { getHtml } = fakeGetHtml()
-  const { investigation, pages } = await crawl('not a url', { getHtml })
+  const { investigation, pages } = await crawl('not a url', { getHtml, robots: allowAllRobots })
 
   assert.equal(investigation.status, 'failed')
   assert.equal(pages[0].url, 'not a url')
@@ -195,7 +196,7 @@ test('an invalid start url fails the investigation instead of throwing', async (
 test('onPage is called after every fetch with progress counts', async () => {
   const { getHtml } = fakeGetHtml()
   const updates = []
-  await crawl(URL.A, { maxPages: 5, getHtml, onPage: update => updates.push(update) })
+  await crawl(URL.A, { maxPages: 5, getHtml, robots: allowAllRobots, onPage: update => updates.push(update) })
 
   assert.equal(updates.length, 5)
   assert.deepEqual(updates.map(update => update.fetched), [1, 2, 3, 4, 5])
@@ -207,7 +208,7 @@ test('onPage is called after every fetch with progress counts', async () => {
 
 test('uses depth 2 and a 25-page cap by default', async () => {
   const { getHtml } = fakeGetHtml()
-  const { investigation } = await crawl(URL.A, { getHtml })
+  const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots })
 
   assert.deepEqual(CRAWL_DEFAULTS, { maxDepth: 2, maxPages: 25 })
   assert.equal(investigation.maxDepth, 2)
@@ -236,7 +237,7 @@ test('a link through a redirect points at the page it really reached', async () 
     return result
   }
 
-  const { pages, links } = await crawl(start, { maxDepth: 1, getHtml })
+  const { pages, links } = await crawl(start, { maxDepth: 1, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(pages.map(page => [page.url, page.requestedUrl]), [[start, start], [real, shortLink]])
   assert.equal(links.length, 1)
@@ -275,7 +276,7 @@ test('a page already reached through a redirect is not fetched again', async () 
   const updates = []
 
   // Plenty of room under the cap, so without the check C would be fetched a second time
-  const { investigation, pages, links } = await crawl(urls.start, { maxDepth: 1, getHtml, onPage: update => updates.push(update) })
+  const { investigation, pages, links } = await crawl(urls.start, { maxDepth: 1, getHtml, robots: allowAllRobots, onPage: update => updates.push(update) })
 
   assert.deepEqual(requests, [urls.start, urls.redirect], 'C is never requested directly')
   assert.deepEqual(pages.map(page => page.url), [urls.start, urls.real])
@@ -289,7 +290,7 @@ test('pages already reached through a redirect are not counted as unvisited', as
   const { urls, getHtml } = redirectFirstWeb()
 
   // The cap stops the crawl with C still queued, but C was already reached through R
-  const { investigation, pages } = await crawl(urls.start, { maxDepth: 1, maxPages: 2, getHtml })
+  const { investigation, pages } = await crawl(urls.start, { maxDepth: 1, maxPages: 2, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(pages.map(page => page.url), [urls.start, urls.real])
   assert.equal(investigation.unfollowed, 0)
@@ -336,7 +337,7 @@ function scopeWeb () {
 
 test('out-of-scope links become pages that are never requested', async () => {
   const { urls, getHtml, requests, name } = scopeWeb()
-  const { pages, investigation } = await crawl(urls.start, { getHtml })
+  const { pages, investigation } = await crawl(urls.start, { getHtml, robots: allowAllRobots })
 
   assert.deepEqual(requests, [urls.start, urls.story, urls.short])
   assert.equal(investigation.pagesFetched, 3)
@@ -358,7 +359,7 @@ test('out-of-scope links become pages that are never requested', async () => {
 
 test('links to out-of-scope pages are kept, with one page per url', async () => {
   const { urls, getHtml, name } = scopeWeb()
-  const { pages, links } = await crawl(urls.start, { getHtml })
+  const { pages, links } = await crawl(urls.start, { getHtml, robots: allowAllRobots })
 
   assert.equal(pages.filter(page => page.url === urls.tweet).length, 1)
   assert.deepEqual(links.map(link => `${name(link.source)} -> ${name(link.target)}`), [
@@ -369,7 +370,7 @@ test('links to out-of-scope pages are kept, with one page per url', async () => 
 
 test('out-of-scope pages don\'t use up the page cap or count as unfollowed', async () => {
   const { urls, getHtml, requests, name } = scopeWeb()
-  const { pages, investigation } = await crawl(urls.start, { maxPages: 2, getHtml })
+  const { pages, investigation } = await crawl(urls.start, { maxPages: 2, getHtml, robots: allowAllRobots })
 
   assert.deepEqual(requests, [urls.start, urls.story])
   assert.deepEqual(pages.map(page => name(page.url)), ['start', 'tweet', 'pdf', 'story'])
@@ -379,7 +380,7 @@ test('out-of-scope pages don\'t use up the page cap or count as unfollowed', asy
 
 test('a redirect into an out-of-scope site is marked out of scope and its links aren\'t followed', async () => {
   const { urls, getHtml, requests } = scopeWeb()
-  const { pages } = await crawl(urls.start, { getHtml })
+  const { pages } = await crawl(urls.start, { getHtml, robots: allowAllRobots })
   const page = pages.find(page => page.url === urls.shortTarget)
 
   assert.equal(page.fetchStatus, 'outOfScope')
@@ -392,7 +393,7 @@ test('a redirect into an out-of-scope site is marked out of scope and its links 
 
 test('an out-of-scope start page fails the investigation without any request', async () => {
   const { urls, getHtml, requests } = scopeWeb()
-  const { investigation, pages, links } = await crawl(urls.tweet, { getHtml })
+  const { investigation, pages, links } = await crawl(urls.tweet, { getHtml, robots: allowAllRobots })
 
   assert.deepEqual(requests, [])
   assert.equal(investigation.status, 'failed')
@@ -404,7 +405,7 @@ test('an out-of-scope start page fails the investigation without any request', a
 test('onPage reports out-of-scope pages without moving the fetch count', async () => {
   const { urls, getHtml, name } = scopeWeb()
   const updates = []
-  await crawl(urls.start, { getHtml, onPage: update => updates.push(update) })
+  await crawl(urls.start, { getHtml, robots: allowAllRobots, onPage: update => updates.push(update) })
 
   assert.deepEqual(updates.map(update => [name(update.page.url), update.fetched, update.requested]), [
     ['start', 1, true],
@@ -412,5 +413,147 @@ test('onPage reports out-of-scope pages without moving the fetch count', async (
     ['pdf', 1, false],
     ['story', 2, true],
     ['shortTarget', 3, true] // requested, then found to be out of scope
+  ])
+})
+
+/*************************************************************
+robots.txt: pages a site's robots.txt disallows are kept as pages
+but never fetched.
+
+  A (start) -> SECRET, DOWN, STORY, MOVED
+  SECRET       b.example/private/..., which b.example's robots.txt disallows
+  DOWN         a site whose robots.txt answers 503, so it's skipped
+  STORY        allowed
+  MOVED        redirects to b.example/private/..., only known after fetching;
+               its page links to HIDDEN, which must never be fetched
+*************************************************************/
+function robotsWeb () {
+  const urls = {
+    start: 'https://a.example/start',
+    secret: 'https://b.example/private/memo',
+    down: 'https://down.example/page',
+    story: 'https://b.example/story',
+    moved: 'https://c.example/moved',
+    movedTarget: 'https://b.example/private/other',
+    hidden: 'https://d.example/hidden'
+  }
+  const web = {
+    [urls.start]: { html: articleHtml('A', [urls.secret, urls.down, urls.story, urls.moved]) },
+    [urls.story]: { html: articleHtml('Story') },
+    [urls.moved]: { html: articleHtml('Moved', [urls.hidden]), finalUrl: urls.movedTarget },
+    [urls.hidden]: { html: articleHtml('Hidden') }
+  }
+  const robotsFiles = {
+    'https://b.example/robots.txt': { statusCode: 200, text: 'User-agent: *\nDisallow: /private/', error: null },
+    'https://down.example/robots.txt': { statusCode: 503, text: null, error: 'Response failed: 503 Service Unavailable' }
+  }
+
+  const requests = []
+  const getHtml = async url => {
+    requests.push(url)
+    const result = createFetchResult(url)
+    result.finalUrl = web[url].finalUrl ?? url
+    result.statusCode = 200
+    result.html = web[url].html
+    return result
+  }
+
+  const robotsRequests = []
+  const getRobotsTxt = async url => {
+    robotsRequests.push(url)
+    return robotsFiles[url] ?? { statusCode: 404, text: null, error: 'Response failed: 404 Not Found' }
+  }
+  const robots = createRobotsChecker({ getRobotsTxt })
+
+  const name = url => Object.keys(urls).find(key => urls[key] === url)
+  return { urls, getHtml, robots, requests, robotsRequests, name }
+}
+
+test('pages robots.txt disallows are kept with their reason, but never requested', async () => {
+  const { urls, getHtml, robots, requests, name } = robotsWeb()
+  const { pages, investigation } = await crawl(urls.start, { getHtml, robots })
+
+  assert.deepEqual(requests, [urls.start, urls.story, urls.moved])
+  assert.equal(investigation.pagesFetched, 3)
+  assert.deepEqual(pages.map(page => [name(page.url), page.depth, page.fetchStatus]), [
+    ['start', 0, 'ok'],
+    ['secret', 1, 'blockedByRobots'],
+    ['down', 1, 'blockedByRobots'],
+    ['story', 1, 'ok'],
+    ['movedTarget', 1, 'blockedByRobots']
+  ])
+
+  const errorOf = key => pages.find(page => page.url === urls[key]).error
+  assert.equal(errorOf('secret'), 'Blocked by robots.txt (Disallow: /private/), not fetched')
+  assert.equal(errorOf('down'), 'Site skipped: robots.txt answered 503, not fetched')
+})
+
+test('each site\'s robots.txt is downloaded once, and only when one of its pages is next', async () => {
+  const { urls, getHtml, robots, robotsRequests } = robotsWeb()
+  await crawl(urls.start, { getHtml, robots })
+
+  // b.example is checked for secret, story and the redirect target, but downloaded once.
+  // d.example (hidden) is never reached, so its robots.txt is never asked for.
+  assert.deepEqual(robotsRequests, [
+    'https://a.example/robots.txt',
+    'https://b.example/robots.txt',
+    'https://down.example/robots.txt',
+    'https://c.example/robots.txt'
+  ])
+})
+
+test('blocked pages don\'t use up the page cap', async () => {
+  const { urls, getHtml, robots, requests, name } = robotsWeb()
+  const { pages, investigation } = await crawl(urls.start, { maxPages: 2, getHtml, robots })
+
+  assert.deepEqual(requests, [urls.start, urls.story])
+  assert.deepEqual(pages.map(page => name(page.url)), ['start', 'secret', 'down', 'story'])
+  assert.equal(investigation.unfollowed, 1) // moved
+})
+
+test('a redirect onto a disallowed page is marked blocked and its links aren\'t followed', async () => {
+  const { urls, getHtml, robots, requests } = robotsWeb()
+  const { pages, links } = await crawl(urls.start, { getHtml, robots })
+  const page = pages.find(page => page.url === urls.movedTarget)
+
+  assert.equal(page.fetchStatus, 'blockedByRobots')
+  assert.equal(page.requestedUrl, urls.moved)
+  assert.equal(page.statusCode, 200)
+  assert.equal(page.title, null) // nothing from the page is used
+  assert.equal(page.error, 'Blocked by robots.txt (Disallow: /private/), reached through a redirect')
+  assert.ok(!requests.includes(urls.hidden))
+  assert.ok(links.some(link => link.target === urls.movedTarget), 'the link to it is kept')
+})
+
+test('links to blocked pages are kept', async () => {
+  const { urls, getHtml, robots, name } = robotsWeb()
+  const { links } = await crawl(urls.start, { getHtml, robots })
+
+  assert.deepEqual(links.map(link => `${name(link.source)} -> ${name(link.target)}`), [
+    'start -> secret', 'start -> down', 'start -> story', 'start -> movedTarget'
+  ])
+})
+
+test('a start page robots.txt disallows fails the investigation without fetching it', async () => {
+  const { urls, getHtml, robots, requests } = robotsWeb()
+  const { investigation, pages } = await crawl(urls.secret, { getHtml, robots })
+
+  assert.deepEqual(requests, [])
+  assert.equal(investigation.status, 'failed')
+  assert.equal(investigation.pagesFetched, 0)
+  assert.deepEqual(pages.map(page => page.fetchStatus), ['blockedByRobots'])
+})
+
+test('onPage reports blocked pages as not requested', async () => {
+  const { urls, getHtml, robots, name } = robotsWeb()
+  const updates = []
+  await crawl(urls.start, { getHtml, robots, onPage: update => updates.push(update) })
+
+  assert.deepEqual(updates.map(update => [name(update.page.url), update.fetched, update.requested]), [
+    ['start', 1, true],
+    ['secret', 1, false],
+    ['down', 1, false],
+    ['story', 2, true],
+    ['movedTarget', 3, true] // requested, then found to be disallowed
   ])
 })

@@ -5,6 +5,7 @@ import { STOP_REASON } from '../models/investigation.js'
 const WIDTH = 100
 const DIVIDER = '='.repeat(WIDTH)
 const INDENT = '     '
+const STATUS_WIDTH = 'blockedByRobots'.length // the longest fetchStatus, so urls line up
 
 /*************************************************************
 printResult(result)
@@ -96,16 +97,18 @@ printCrawlProgress({ page, depth, fetched, maxPages, repeat, requested })
 Functionality: One line per page while a crawl runs, so you can see
   it working. Written to stderr, so the report on stdout can still be
   piped or saved on its own. Pages that weren't requested (out of
-  scope) show "-" instead of a fetch number, since they didn't use one.
+  scope, blocked by robots.txt) show "-" instead of a fetch number,
+  since they didn't use one.
 
-  [ 3/25] depth 1  ok         https://www.example.com/news/story
-  [ -/25] depth 1  outOfScope https://x.com/someone/status/1
+  [ 3/25] depth 1  ok              https://www.example.com/news/story
+  [ -/25] depth 1  outOfScope      https://x.com/someone/status/1
+  [ -/25] depth 1  blockedByRobots https://www.example.org/private/memo
 *************************************************************/
 export function printCrawlProgress ({ page, depth, fetched, maxPages, repeat, requested = true }) {
   const number = requested ? String(fetched) : '-'
   const counter = `[${number.padStart(String(maxPages).length)}/${maxPages}]`
   const status = repeat ? 'repeat' : page.fetchStatus
-  console.error(`${counter} depth ${depth}  ${status.padEnd(10)} ${page.requestedUrl}`)
+  console.error(`${counter} depth ${depth}  ${status.padEnd(STATUS_WIDTH)} ${page.requestedUrl}`)
 }
 
 /*************************************************************
@@ -127,10 +130,8 @@ export function printCrawl ({ investigation, pages, links }) {
   }
   lines.push(`Links:     ${links.length} between these pages`)
 
-  const outOfScope = pages.filter(page => page.fetchStatus === FETCH_STATUS.OUT_OF_SCOPE).length
-  if (outOfScope > 0) {
-    lines.push(`Skipped:   ${outOfScope} out of scope (social media, pdfs, paper sites), kept as pages but not followed`)
-  }
+  const skipped = describeSkipped(pages)
+  if (skipped) lines.push(`Skipped:   ${skipped}; kept as pages, not followed`)
 
   // Number pages in visit order, so "from #2" can point back to them
   const numberOf = new Map(pages.map((page, index) => [page.url, index + 1]))
@@ -147,6 +148,21 @@ export function printCrawl ({ investigation, pages, links }) {
 
   lines.push('')
   console.log(lines.join('\n'))
+}
+
+// "2 out of scope (social media, pdfs, paper sites), 1 blocked by robots.txt",
+// leaving out a kind that didn't happen. null when nothing was skipped.
+function describeSkipped (pages) {
+  const count = status => pages.filter(page => page.fetchStatus === status).length
+  const parts = []
+
+  const outOfScope = count(FETCH_STATUS.OUT_OF_SCOPE)
+  if (outOfScope > 0) parts.push(`${outOfScope} out of scope (social media, pdfs, paper sites)`)
+
+  const blocked = count(FETCH_STATUS.BLOCKED_BY_ROBOTS)
+  if (blocked > 0) parts.push(`${blocked} blocked by robots.txt`)
+
+  return parts.length > 0 ? parts.join(', ') : null
 }
 
 // The lines for one page in printCrawl

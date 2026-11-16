@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, and social media, PDFs and paper sites are kept in the results without being fetched; robots.txt and rate limiting are being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, and each site's robots.txt is followed; rate limiting is being added next. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -56,7 +56,7 @@ npm run crawl -- https://www.example.com/news/some-article
 npm start -- --depth 1 --max-pages 10 https://www.example.com/news/some-article
 ```
 
-> Until rate limiting and robots.txt support land (Milestone 3, steps 4–5), keep crawls small with `--max-pages` and use `--cache` when re-running, so sites aren't hit repeatedly.
+> Until rate limiting lands (Milestone 3, step 5), keep crawls small with `--max-pages` and use `--cache` when re-running, so sites aren't hit repeatedly.
 
 ### Dev cache
 
@@ -142,19 +142,21 @@ Each value comes from the first place that has it, and the title and date record
 - Urls are compared after normalizing (`src/url/normalizeUrl.js`), and are marked as seen when they're **queued**. Pages that link to each other in a loop, or a page linked from many places, are only fetched once. Two urls that redirect to the same page become one page.
 - **Every fetched page is kept**, including ones that couldn't be fetched (`failed`, `timedOut`, `notHtml`) or had no article (`noArticle`), so gaps in the trail stay visible. If the start page can't be fetched, the investigation is `failed`.
 - Pages at the deepest level are fetched for their title and date, but their links aren't followed.
+- **robots.txt** is checked right before each page is fetched (see [robots.txt](#robotstxt)). Pages it disallows become pages with status `blockedByRobots`, aren't requested and don't use up the page cap.
 - **Out-of-scope links** (see [Scope](#scope)) become pages with status `outOfScope` as soon as they're found. They're never requested or queued, so they don't use up the page cap, but the link to them is kept in the graph.
 - The **page cap** (`--max-pages`, default 25) counts every fetch (request made), failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
 - The result is an **Investigation** (status, times, pages fetched, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
 
 ```
-[ 3/25] depth 1  ok         https://www.example.com/...      <- progress, on stderr
+[ 3/25] depth 1  ok              https://www.example.com/...      <- progress, on stderr
+[ -/25] depth 1  blockedByRobots https://www.example.org/...      <- "-": not fetched, no cap used
 ====================================================================================================
 Crawl: https://www.example.com/news/some-article
 ====================================================================================================
 Status:    done, 18 pages in 21.4s (19 fetched, depth 2, cap 25)
 Stopped:   page cap reached, 6 pages found but not visited
 Links:     22 between these pages
-Skipped:   2 out of scope (social media, pdfs, paper sites), kept as pages but not followed
+Skipped:   2 out of scope (social media, pdfs, paper sites), 1 blocked by robots.txt; kept as pages, not followed
 
 Depth 1
    2. [ok] City releases bridge inspection report
@@ -178,6 +180,26 @@ v1 follows news articles and other web pages. `shouldFollow(url)` in `src/crawl/
 - A link that only reaches an out-of-scope site **after a redirect** (a link shortener pointing at x.com) has to be fetched to find that out. That page is marked `outOfScope` (`reached through a redirect`), nothing from it is used, and its links aren't followed. That fetch counts toward the page cap.
 - If the **start url** is out of scope, nothing is requested and the investigation is `failed`.
 
+### robots.txt
+
+A site's `/robots.txt` says which parts of it crawlers may visit. ClaimTrace reads it with its own parser (`src/crawl/robots.js`), following [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309):
+
+- **Which rules apply:** groups for `ClaimTraceBot` (any case) if there are any, otherwise the `*` groups. The two are never mixed: a site with rules just for ClaimTraceBot has said everything it wants to say to us.
+- **Which rule wins:** the longest matching pattern, so `Allow: /private/press/` beats `Disallow: /private/`. On a tie, Allow wins. `*` matches anything, and `$` at the end means "the url ends here". The query string is matched too (`Disallow: /search?`).
+- **`Crawl-delay`** isn't in the standard, but it's read and kept for rate limiting (step 5).
+
+`src/crawl/robotsChecker.js` downloads each site's robots.txt **once per crawl**, the first time one of its pages is about to be fetched. A site is one origin (protocol + host + port), so `http://`, `https://` and `www.` each have their own file. What the response means:
+
+| robots.txt response | Result |
+|---|---|
+| 2xx | its rules are used |
+| 4xx (404, 403...) | no rules: everything is allowed |
+| 429, 5xx, unreachable, timed out, over 500 KiB | the whole site is skipped: the standard says to assume everything is disallowed when robots.txt can't be read |
+
+The page's `error` says why it was blocked, e.g. `Blocked by robots.txt (Disallow: /private/), not fetched` or `Site skipped: robots.txt answered 503, not fetched`. A link that only reaches a disallowed page **after a redirect** is fetched (fetch follows redirects by itself), then marked `blockedByRobots` with nothing from it used. If the **start url** is disallowed, nothing is fetched and the investigation is `failed`.
+
+robots.txt is always downloaded live, even with `--cache`.
+
 ### When a page can't be used
 
 Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the results with an `error` saying why, instead of disappearing.
@@ -190,6 +212,7 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 | `timedOut` | the site took more than 10 s to answer or to send the whole page | `Timed out after 10 s` |
 | `notHtml` | the link leads to a PDF, image or other file, not a web page | `Not a web page: application/pdf` |
 | `outOfScope` | social media, a PDF or a paper site, not fetched (see [Scope](#scope)) | `Out of scope: social media (x.com), not fetched` |
+| `blockedByRobots` | the site's robots.txt disallows it, or couldn't be read (see [robots.txt](#robotstxt)) | `Blocked by robots.txt (Disallow: /private/), not fetched` |
 
 `fetchHtml` (`src/fetch/httpClient.js`) enforces the limits in `FETCH_LIMITS`:
 
@@ -215,7 +238,9 @@ src/
 ├── cli.js                 entry point: reads urls, runs each through processPage, prints results
 ├── crawl/
 │   ├── crawler.js         breadth-first crawl: depth, page cap, redirects, links between pages
-│   └── scope.js           which links are out of scope (social media, pdfs, paper sites)
+│   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)
+│   ├── robots.js          robots.txt parser and matcher (no network)
+│   └── robotsChecker.js   downloads robots.txt once per site and answers "may we fetch this?"
 ├── pipeline/
 │   └── processPage.js     fetch -> parse -> metadata -> body -> links for one url (returns data, never throws)
 ├── models/
@@ -223,7 +248,7 @@ src/
 │   ├── page.js            one page (graph node) and its fetch status
 │   └── link.js            one page linking to another (graph edge)
 ├── fetch/
-│   ├── httpClient.js      downloads a page: timeout, html only, size cap, readable errors
+│   ├── httpClient.js      downloads a page (fetchHtml) or any text (fetchText): timeout, size cap, readable errors
 │   ├── userAgent.js       the crawler's identity (ClaimTraceBot/<version>)
 │   ├── htmlCache.js       dev-only cache in .cache/html (--cache)
 │   └── urlToFilename.js   turns a url into a safe cache file name
@@ -250,7 +275,12 @@ examples/articles.txt      sample articles
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
-- **No politeness rules yet.** The crawler doesn't yet check robots.txt or wait between requests to the same site. These are the next steps of Milestone 3.
+- **No rate limiting yet.** The crawler doesn't yet wait between requests to the same site. That's the next step of Milestone 3.
+- **robots.txt limits:**
+  - Each redirect hop isn't checked before it's requested, only the final page after it's fetched (then nothing from it is used).
+  - Percent-encoded characters aren't normalized before matching, so `/caf%C3%A9` and a pattern written `/café` don't match.
+  - robots.txt is read once per crawl rather than refreshed every 24 hours, which only matters for crawls much longer than v1's.
+  - Some sites (WSJ, for example) disallow every crawler they don't list by name, so all their pages come out `blockedByRobots`.
 - **The out-of-scope list is short and fixed.** Other social sites (LinkedIn, Threads, Bluesky...) and paper sites other than doi.org and arXiv are still fetched like any other page.
 
 ## Roadmap
@@ -261,7 +291,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts and scope done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope and robots.txt done) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

@@ -49,7 +49,34 @@ OUT: fetch result obj (see createFetchResult). error is null on
      success, otherwise a message saying what went wrong.
 *************************************************************/
 export async function fetchHtml (url, { timeoutMs = FETCH_LIMITS.timeoutMs, maxBytes = FETCH_LIMITS.maxBytes } = {}) {
-  const result = createFetchResult(url)
+  const { text, ...result } = await fetchText(url, { accept: ACCEPT, contentTypes: HTML_TYPES, timeoutMs, maxBytes })
+  return { ...createFetchResult(url), ...result, html: text }
+}
+
+/*************************************************************
+fetchText(url, { accept, contentTypes, timeoutMs, maxBytes })
+Functionality: The download itself, shared by fetchHtml and by
+  robots.txt (src/crawl/robotsChecker.js). Same timeout, size cap and
+  readable errors as fetchHtml, but the caller says which content
+  types it reads.
+
+IN: url string
+    accept       - the Accept header to send (default any type)
+    contentTypes - media types to read, e.g. ['text/html']. null reads
+                   any type. Others are turned away as notHtml.
+    timeoutMs    - most time the request may take (default FETCH_LIMITS.timeoutMs)
+    maxBytes     - biggest response to read (default FETCH_LIMITS.maxBytes)
+OUT: { requestedUrl, finalUrl, statusCode, contentType, text, error, failure }
+     the same fields as createFetchResult, with the response in text
+     instead of html (null on failure)
+*************************************************************/
+export async function fetchText (url, {
+  accept = '*/*',
+  contentTypes = null,
+  timeoutMs = FETCH_LIMITS.timeoutMs,
+  maxBytes = FETCH_LIMITS.maxBytes
+} = {}) {
+  const result = createTextResult(url)
 
   // One signal for the whole request. When the time is up it cancels
   // whatever is in progress, and the await below it rejects with a TimeoutError.
@@ -57,7 +84,7 @@ export async function fetchHtml (url, { timeoutMs = FETCH_LIMITS.timeoutMs, maxB
 
   let response = null
   try {
-    response = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: ACCEPT }, signal })
+    response = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: accept }, signal })
   } catch (error) {
     // no response exists here, so there is no status code
     return recordError(result, error, timeoutMs)
@@ -73,7 +100,7 @@ export async function fetchHtml (url, { timeoutMs = FETCH_LIMITS.timeoutMs, maxB
     return result
   }
 
-  if (!isHtml(result.contentType)) {
+  if (!isAccepted(result.contentType, contentTypes)) {
     await discardBody(response)
     result.failure = FETCH_STATUS.NOT_HTML
     result.error = `Not a web page: ${mediaType(result.contentType)}`
@@ -90,12 +117,12 @@ export async function fetchHtml (url, { timeoutMs = FETCH_LIMITS.timeoutMs, maxB
   }
 
   try {
-    const html = await readBody(response, maxBytes)
-    if (html === null) {
+    const text = await readBody(response, maxBytes)
+    if (text === null) {
       result.error = tooLarge(maxBytes)
       return result
     }
-    result.html = html
+    result.text = text
   } catch (error) {
     // The connection dropped or the timer ran out partway through the page
     return recordError(result, error, timeoutMs)
@@ -176,9 +203,10 @@ export function describeFetchError (error) {
   return `Fetch failed: ${NETWORK_ERRORS[code] ?? cause.message} (${code})`
 }
 
-// A page with no content type is let through: the parser will find out what it is
-function isHtml (contentType) {
-  return contentType === null || HTML_TYPES.includes(mediaType(contentType))
+// null contentTypes reads anything. A response with no content type is
+// let through too: the parser will find out what it is.
+function isAccepted (contentType, contentTypes) {
+  return contentTypes === null || contentType === null || contentTypes.includes(mediaType(contentType))
 }
 
 // "Text/HTML; charset=utf-8" -> "text/html"
@@ -222,6 +250,19 @@ export function createFetchResult (url) {
     contentType: null,
     html: null,
     fromCache: false,
+    error: null,
+    failure: null
+  }
+}
+
+// fetchText's result: createFetchResult's fields, with text in place of html
+function createTextResult (url) {
+  return {
+    requestedUrl: url,
+    finalUrl: null,
+    statusCode: null,
+    contentType: null,
+    text: null,
     error: null,
     failure: null
   }

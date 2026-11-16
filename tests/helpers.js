@@ -84,3 +84,13 @@ export function articleHtml (title, targets = []) {
 <script type="application/ld+json">${schema}</script></head>
 <body><article><div class="story">${paragraphs.map(paragraph => `<p>${paragraph}</p>`).join('')}</div></article></body></html>`
 }
+
+/*************************************************************
+allowAllRobots
+A robots checker (see src/crawl/robotsChecker.js) that allows every
+url without downloading anything. Crawler tests that aren't about
+robots.txt pass it, so they never try to reach a real site.
+*************************************************************/
+export const allowAllRobots = Object.freeze({
+  check: async () => ({ allowed: true, crawlDelay: null })
+})

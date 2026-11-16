@@ -37,7 +37,7 @@ test('createPage keeps the requested url when it differs after a redirect', () =
 
 test('FETCH_STATUS values can\'t be changed by accident', () => {
   assert.ok(Object.isFrozen(FETCH_STATUS))
-  assert.deepEqual(Object.values(FETCH_STATUS), ['ok', 'noArticle', 'failed', 'timedOut', 'notHtml', 'outOfScope'])
+  assert.deepEqual(Object.values(FETCH_STATUS), ['ok', 'noArticle', 'failed', 'timedOut', 'notHtml', 'outOfScope', 'blockedByRobots'])
 })
 
 test('wasFetched is true only for pages whose html was downloaded', () => {
@@ -49,6 +49,7 @@ test('wasFetched is true only for pages whose html was downloaded', () => {
   assert.equal(fetched(FETCH_STATUS.TIMED_OUT), false)
   assert.equal(fetched(FETCH_STATUS.NOT_HTML), false)
   assert.equal(fetched(FETCH_STATUS.OUT_OF_SCOPE), false)
+  assert.equal(fetched(FETCH_STATUS.BLOCKED_BY_ROBOTS), false)
 })
 
 test('createLink records source, target, text, sentence and same-site flag', () => {

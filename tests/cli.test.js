@@ -121,6 +121,7 @@ async function startCrawlSite () {
   routes['/crawl/b'] = { body: articleHtml('B', [site.url('/crawl/start'), site.url('/crawl/d')]) }
   routes['/crawl/c'] = { body: articleHtml('C') }
   routes['/crawl/d'] = { body: articleHtml('D') }
+  site.routes = routes // so a test can add a route, like /robots.txt
   return site
 }
 
@@ -143,6 +144,22 @@ test('--depth crawls from the url and prints every page by depth', async () => {
   // progress goes to stderr, one line per fetch
   assert.match(stderr, /^\[ 1\/25\] depth 0  ok /m)
   assert.equal(stderr.trim().split('\n').length, 4)
+})
+
+test('--depth follows the site\'s robots.txt, reading it once', async () => {
+  const site = await startCrawlSite()
+  site.routes['/robots.txt'] = { headers: { 'Content-Type': 'text/plain' }, body: 'User-agent: *\nDisallow: /crawl/c' }
+  const { code, stdout, stderr } = await runCli(['--depth', '1', site.url('/crawl/start')])
+  await site.close()
+
+  const paths = site.requests.map(request => request.url)
+  assert.equal(code, 0)
+  assert.deepEqual(paths.filter(path => path === '/robots.txt'), ['/robots.txt'])
+  assert.ok(!paths.includes('/crawl/c'), '/crawl/c is never requested')
+  assert.match(stdout, /\[blockedByRobots\] .*\/crawl\/c\n +Blocked by robots\.txt \(Disallow: \/crawl\/c\), not fetched/)
+  assert.match(stdout, /Skipped: +1 blocked by robots\.txt/)
+  assert.match(stdout, /\(3 fetched, depth 1, cap 25\)/)
+  assert.match(stderr, /^\[ -\/25\] depth 1  blockedByRobots .*\/crawl\/c$/m)
 })
 
 test('--max-pages caps the crawl and reports what was left', async () => {

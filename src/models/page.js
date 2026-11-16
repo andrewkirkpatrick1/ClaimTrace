@@ -7,21 +7,20 @@ fetchStatus saying why, so gaps in the trail stay visible.
 
 // What happened when the page was processed
 export const FETCH_STATUS = Object.freeze({
-  OK: 'ok', //                fetched, and an article body was found
-  NO_ARTICLE: 'noArticle', // fetched, but the page has no article body
-  FAILED: 'failed', //        couldn't be fetched (network error, 403/404/500, invalid url, too large)
-  TIMED_OUT: 'timedOut', //   the site took too long to answer or to send the page
-  NOT_HTML: 'notHtml', //     the link leads to something that isn't a web page (pdf, image...)
-  OUT_OF_SCOPE: 'outOfScope' // social media, pdf or paper site: not fetched (see crawl/scope.js)
+  OK: 'ok', //                            fetched, and an article body was found
+  NO_ARTICLE: 'noArticle', //             fetched, but the page has no article body
+  FAILED: 'failed', //                    couldn't be fetched (network error, 403/404/500, invalid url, too large)
+  TIMED_OUT: 'timedOut', //               the site took too long to answer or to send the page
+  NOT_HTML: 'notHtml', //                 the link leads to something that isn't a web page (pdf, image...)
+  OUT_OF_SCOPE: 'outOfScope', //          social media, pdf or paper site: not fetched (see crawl/scope.js)
+  BLOCKED_BY_ROBOTS: 'blockedByRobots' // robots.txt disallows it, or couldn't be read (see crawl/robotsChecker.js)
 })
-// Planned for Milestone 3: blockedByRobots
 
 /*************************************************************
 wasFetched(page)
 True when the page's html was downloaded (ok or noArticle), so it has
 metadata. False for every way of not getting it (failed, timedOut,
-notHtml, outOfScope, and later blockedByRobots), where page.error
-says why.
+notHtml, outOfScope, blockedByRobots), where page.error says why.
 *************************************************************/
 export function wasFetched (page) {
   return page.fetchStatus === FETCH_STATUS.OK || page.fetchStatus === FETCH_STATUS.NO_ARTICLE

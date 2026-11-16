@@ -2,6 +2,7 @@ import { processPage } from '../pipeline/processPage.js'
 import { fetchHtml } from '../fetch/httpClient.js'
 import { normalizeUrl } from '../url/normalizeUrl.js'
 import { shouldFollow } from './scope.js'
+import { createRobotsChecker } from './robotsChecker.js'
 import { createPage, wasFetched, FETCH_STATUS } from '../models/page.js'
 import {
   createInvestigation,
@@ -13,7 +14,7 @@ import {
 export const CRAWL_DEFAULTS = Object.freeze({ maxDepth: 2, maxPages: 25 })
 
 /*************************************************************
-crawl(startUrl, { maxDepth, maxPages, getHtml, onPage })
+crawl(startUrl, { maxDepth, maxPages, getHtml, robots, onPage })
 Functionality: Breadth-first crawl from one article. Visits the start
   page (depth 0), then every page it links to (depth 1), then the
   pages those link to (depth 2), until maxDepth or the page cap.
@@ -33,14 +34,22 @@ Functionality: Breadth-first crawl from one article. Visits the start
     the link to them is kept. A page that only turns out to be out of
     scope after a redirect is marked the same way, and its links
     aren't followed.
+  - robots.txt is checked right before each fetch (see robotsChecker.js).
+    A page it disallows, or any page on a site whose robots.txt can't
+    be read, becomes a page with status blockedByRobots, isn't fetched
+    and doesn't use up the page cap. A redirect onto a disallowed page
+    is marked the same way after the fetch.
 
 IN:  startUrl
      maxDepth - links away from the start to go (default 2)
      maxPages - most pages to fetch (default 25)
      getHtml  - how to get html: fetchHtml (default) or getCachedHtml
+     robots   - robots.txt checker (default a new createRobotsChecker(),
+                which downloads robots.txt files; tests pass a fake)
      onPage   - called after each page, for progress updates:
                 { page, depth, fetched, maxPages, waiting, repeat, requested }
-                requested is false for out-of-scope pages that were never fetched
+                requested is false for pages that were never fetched
+                (out of scope or blocked by robots.txt)
 OUT: { investigation, pages, links }
      investigation - Investigation with status, times and crawl stats
      pages         - every page visited, in the order visited
@@ -51,6 +60,7 @@ export async function crawl (startUrl, options = {}) {
     maxDepth = CRAWL_DEFAULTS.maxDepth,
     maxPages = CRAWL_DEFAULTS.maxPages,
     getHtml = fetchHtml,
+    robots = createRobotsChecker(), // a new one per crawl, so robots.txt is read fresh each time
     onPage = () => {}
   } = options
   checkLimits(maxDepth, maxPages)
@@ -69,6 +79,12 @@ export async function crawl (startUrl, options = {}) {
   const foundLinks = []
   let fetched = 0
 
+  // A page that's kept without being fetched (out of scope, blocked by robots.txt)
+  const recordUnfetched = page => {
+    pagesByKey.set(keyOf(page.url), page)
+    onPage({ page, depth: page.depth, fetched, maxPages, waiting: queue.length, repeat: false, requested: false })
+  }
+
   // Every newly found url goes through here: out-of-scope ones are recorded
   // straight away without a request, the rest wait in the queue to be fetched
   const addUrl = (url, depth) => {
@@ -79,10 +95,7 @@ export async function crawl (startUrl, options = {}) {
       queue.push({ url, depth })
       return
     }
-
-    const page = outOfScopePage({ url, depth, error: `Out of scope: ${scope.reason}, not fetched` })
-    pagesByKey.set(keyOf(url), page)
-    onPage({ page, depth, fetched, maxPages, waiting: queue.length, repeat: false, requested: false })
+    recordUnfetched(unusedPage(FETCH_STATUS.OUT_OF_SCOPE, { url, depth }, `Out of scope: ${scope.reason}, not fetched`))
   }
 
   addUrl(startUrl, 0)
@@ -94,16 +107,18 @@ export async function crawl (startUrl, options = {}) {
     // R redirected to C, C is already stored, so don't fetch it again or use up the cap
     if (pagesByKey.has(keyOf(url))) continue
 
+    // robots.txt is checked, not when the link was found like scope is:
+    // it can take a request, and pages the cap never reaches shouldn't cost one
+    const permission = await robots.check(url)
+    if (!permission.allowed) {
+      recordUnfetched(unusedPage(FETCH_STATUS.BLOCKED_BY_ROBOTS, { url, depth }, `${permission.reason}, not fetched`))
+      continue
+    }
+
     const result = await processPage(url, { getHtml, depth })
     fetched++
 
-    // A url can look fine and only land on x.com (or a pdf) after a redirect.
-    // That's only known now, after fetching: keep the page, but use nothing from it
-    const scope = shouldFollow(result.page.url)
-    const page = scope.follow
-      ? result.page
-      : outOfScopePage({ ...result.page, error: `Out of scope: ${scope.reason}, reached through a redirect` })
-    const links = scope.follow ? result.links : []
+    const { page, links } = await checkFinalUrl(result, url, robots)
 
     // After a redirect the page's real address may differ from the url that was queued
     const pageKey = keyOf(page.url)
@@ -177,10 +192,39 @@ function connectLinks (foundLinks, aliases, pagesByKey) {
   return links
 }
 
-// A page that's in the graph but wasn't fetched, or was fetched and then found to be
-// out of scope. Its statusCode is kept if there was a response; its metadata never is.
-function outOfScopePage ({ url, requestedUrl = url, depth, statusCode = null, error }) {
-  return createPage({ url, requestedUrl, depth, statusCode, error, fetchStatus: FETCH_STATUS.OUT_OF_SCOPE })
+/*************************************************************
+checkFinalUrl(result, requestedUrl, robots)
+A url can pass scope and robots.txt, then redirect somewhere that
+doesn't: a short link to x.com, or onto a page robots.txt disallows.
+fetch follows redirects by itself, so that's only known after
+fetching. The page is kept with the status it should have had, but
+nothing from it is used: no title or date, and no links to follow.
+
+OUT: { page, links } - the processPage result, or the replaced page with no links
+*************************************************************/
+async function checkFinalUrl (result, requestedUrl, robots) {
+  const { page } = result
+  const replaceWith = (fetchStatus, error) => ({ page: unusedPage(fetchStatus, page, error), links: [] })
+
+  const scope = shouldFollow(page.url)
+  if (!scope.follow) return replaceWith(FETCH_STATUS.OUT_OF_SCOPE, `Out of scope: ${scope.reason}, reached through a redirect`)
+
+  // robots.txt only needs asking again when the address changed, and only if
+  // the page is going to be used: a failed page has nothing in it to use
+  const redirected = keyOf(page.url) !== keyOf(requestedUrl)
+  if (!redirected || !wasFetched(page)) return result
+
+  const permission = await robots.check(page.url)
+  if (!permission.allowed) return replaceWith(FETCH_STATUS.BLOCKED_BY_ROBOTS, `${permission.reason}, reached through a redirect`)
+
+  return result
+}
+
+// A page that's in the graph but whose content isn't used: never fetched, or fetched and
+// then found to be out of scope or blocked. Its statusCode is kept if there was a
+// response; its metadata never is.
+function unusedPage (fetchStatus, { url, requestedUrl = url, depth, statusCode = null }, error) {
+  return createPage({ url, requestedUrl, depth, statusCode, error, fetchStatus })
 }
 
 // Normalized form of a url for comparing pages. Invalid urls compare as themselves.

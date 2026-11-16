@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { fetchHtml, createFetchResult, describeFetchError, FETCH_LIMITS } from '../../src/fetch/httpClient.js'
+import { fetchHtml, fetchText, createFetchResult, describeFetchError, FETCH_LIMITS } from '../../src/fetch/httpClient.js'
 import { USER_AGENT } from '../../src/fetch/userAgent.js'
 import { FETCH_STATUS } from '../../src/models/page.js'
 import { startServer, unreachableUrl } from '../helpers.js'
@@ -14,6 +14,7 @@ before(async () => {
     '/blocked': { status: 403, body: 'Forbidden' },
     '/broken': { status: 500, body: 'Server error' },
     '/paper.pdf': { headers: { 'Content-Type': 'application/pdf' }, body: '%PDF-1.4 not really a pdf' },
+    '/robots.txt': { headers: { 'Content-Type': 'text/plain' }, body: 'User-agent: *\nDisallow: /private' },
     '/xhtml': { headers: { 'Content-Type': 'Application/XHTML+XML; charset=utf-8' }, body: '<html><body><p>Hi</p></body></html>' },
     '/big': { body: 'x'.repeat(2000) }, // no Content-Length (sent in chunks), so the size is only known while reading
     // never answers at all
@@ -187,4 +188,42 @@ test('createFetchResult starts with everything empty', () => {
     error: null,
     failure: null
   })
+})
+
+/*************************************************************
+fetchText: the shared download that fetchHtml and robots.txt use
+*************************************************************/
+
+test('fetchText reads any content type by default, into text', async () => {
+  const result = await fetchText(server.url('/robots.txt'))
+
+  assert.equal(result.error, null)
+  assert.equal(result.text, 'User-agent: *\nDisallow: /private')
+  assert.equal(result.contentType, 'text/plain')
+  assert.equal(result.statusCode, 200)
+  assert.equal('html' in result, false)
+})
+
+test('fetchText sends the Accept header it is given, and ClaimTraceBot\'s User-Agent', async () => {
+  await fetchText(server.url('/robots.txt'), { accept: 'text/plain' })
+  const { headers } = server.requests.at(-1)
+
+  assert.equal(headers.accept, 'text/plain')
+  assert.equal(headers['user-agent'], USER_AGENT)
+})
+
+test('fetchText turns away content types not in the list', async () => {
+  const result = await fetchText(server.url('/robots.txt'), { contentTypes: ['text/html'] })
+  assert.equal(result.failure, FETCH_STATUS.NOT_HTML)
+  assert.equal(result.text, null)
+})
+
+test('fetchText keeps the status code and the size cap', async () => {
+  const missing = await fetchText(server.url('/nothing-here'))
+  assert.equal(missing.statusCode, 404)
+  assert.equal(missing.error, 'Response failed: 404 Not Found')
+
+  const big = await fetchText(server.url('/big'), { maxBytes: 1000 })
+  assert.equal(big.error, 'Page too large: over 1,000 bytes')
+  assert.equal(big.text, null)
 })
