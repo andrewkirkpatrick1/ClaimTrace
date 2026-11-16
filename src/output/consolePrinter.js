@@ -139,10 +139,14 @@ export function printCrawl ({ investigation, pages, links }) {
   const lines = [DIVIDER, `Crawl: ${investigation.startUrl}`, DIVIDER]
 
   const seconds = (Date.parse(investigation.finishedAt) - Date.parse(investigation.startedAt)) / 1000
-  lines.push(`Status:    ${investigation.status}, ${pages.length} pages in ${seconds.toFixed(1)}s (${investigation.pagesFetched} fetched, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
+  const waited = `${(investigation.waitedMs / 1000).toFixed(1)}s waiting between requests`
+  lines.push(`Status:    ${investigation.status}, ${count(pages.length, 'page')} in ${seconds.toFixed(1)}s (${investigation.pagesFetched} fetched, ${waited}, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
 
+  const notVisited = `${count(investigation.unfollowed, 'page')} found but not visited`
   if (investigation.stopReason === STOP_REASON.PAGE_CAP) {
-    lines.push(`Stopped:   page cap reached, ${investigation.unfollowed} pages found but not visited`)
+    lines.push(`Stopped:   page cap reached, ${notVisited}`)
+  } else if (investigation.stopReason === STOP_REASON.TIME_LIMIT) {
+    lines.push(`Stopped:   time limit reached (${investigation.timeLimitMs / 1000} s), ${notVisited}`)
   } else {
     lines.push(`Stopped:   every page within depth ${investigation.maxDepth} was visited`)
   }
@@ -166,6 +170,11 @@ export function printCrawl ({ investigation, pages, links }) {
 
   lines.push('')
   console.log(lines.join('\n'))
+}
+
+// "1 page", "3 pages"
+function count (number, noun) {
+  return `${number} ${noun}${number === 1 ? '' : 's'}`
 }
 
 // "2 out of scope (social media, pdfs, paper sites), 1 blocked by robots.txt",

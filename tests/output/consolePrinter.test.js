@@ -114,7 +114,7 @@ test('printTotals counts articles processed and links found, ignoring failures',
 })
 
 // A small finished crawl: start -> report (ok), start -> gone (failed), plus a pdf (notHtml)
-function sampleCrawl ({ stopReason = STOP_REASON.COMPLETE, unfollowed = 0 } = {}) {
+function sampleCrawl ({ stopReason = STOP_REASON.COMPLETE, unfollowed = 0, waitedMs = 1250 } = {}) {
   const startUrl = 'https://www.example.com/start'
   const pages = [
     createPage({ url: startUrl, depth: 0, fetchStatus: FETCH_STATUS.OK, metadata: { title: 'Start story', siteName: 'Example News', date: '2026-09-25T14:00:00.000Z', dateSource: 'schema:datePublished' } }),
@@ -126,8 +126,8 @@ function sampleCrawl ({ stopReason = STOP_REASON.COMPLETE, unfollowed = 0 } = {}
     createLink(startUrl, 'https://gov.example/report', 'the report', 'A report said so.', false),
     createLink(startUrl, 'https://gone.example/x', 'old page', 'An old page said so too.', false)
   ]
-  const started = createInvestigation({ startUrl, maxDepth: 1, maxPages: 25, now: new Date('2026-11-11T12:00:00Z') })
-  const investigation = finishInvestigation(started, { pagesFetched: 4, unfollowed, stopReason, now: new Date('2026-11-11T12:00:02.5Z') })
+  const started = createInvestigation({ startUrl, maxDepth: 1, maxPages: 25, timeLimitMs: 90_000, now: new Date('2026-11-11T12:00:00Z') })
+  const investigation = finishInvestigation(started, { pagesFetched: 4, unfollowed, waitedMs, stopReason, now: new Date('2026-11-11T12:00:02.5Z') })
   return { investigation, pages, links: crawlLinks }
 }
 
@@ -135,7 +135,7 @@ test('printCrawl shows the run summary', t => {
   const output = captureOutput(t, () => printCrawl(sampleCrawl()))
 
   assert.match(output, /Crawl: https:\/\/www\.example\.com\/start/)
-  assert.match(output, /Status: +done, 4 pages in 2\.5s \(4 fetched, depth 1, cap 25\)/)
+  assert.match(output, /Status: +done, 4 pages in 2\.5s \(4 fetched, 1\.3s waiting between requests, depth 1, cap 25\)/)
   assert.match(output, /Stopped: +every page within depth 1 was visited/)
   assert.match(output, /Links: +2 between these pages/)
 })
@@ -143,6 +143,20 @@ test('printCrawl shows the run summary', t => {
 test('printCrawl reports a page cap stop', t => {
   const output = captureOutput(t, () => printCrawl(sampleCrawl({ stopReason: STOP_REASON.PAGE_CAP, unfollowed: 7 })))
   assert.match(output, /Stopped: +page cap reached, 7 pages found but not visited/)
+})
+
+test('printCrawl reports a time limit stop', t => {
+  const output = captureOutput(t, () => printCrawl(sampleCrawl({ stopReason: STOP_REASON.TIME_LIMIT, unfollowed: 6 })))
+  assert.match(output, /Stopped: +time limit reached \(90 s\), 6 pages found but not visited/)
+})
+
+test('printCrawl says "1 page", not "1 pages"', t => {
+  const crawlResult = sampleCrawl({ stopReason: STOP_REASON.PAGE_CAP, unfollowed: 1, waitedMs: 0 })
+  crawlResult.pages = crawlResult.pages.slice(0, 1)
+  const output = captureOutput(t, () => printCrawl(crawlResult))
+
+  assert.match(output, /Status: +done, 1 page in 2\.5s \(4 fetched, 0\.0s waiting between requests,/)
+  assert.match(output, /Stopped: +page cap reached, 1 page found but not visited/)
 })
 
 test('printCrawl lists pages by depth with site, date and where they were linked from', t => {

@@ -207,17 +207,18 @@ test('onPage is called after every fetch with progress counts', async () => {
   assert.deepEqual(updates.map(update => update.repeat), [false, false, false, false, true]) // R is C again
 })
 
-test('uses depth 2 and a 25-page cap by default', async () => {
+test('uses depth 2, a 25-page cap and a 90 s time limit by default', async () => {
   const { getHtml } = fakeGetHtml()
   const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
 
-  assert.deepEqual(CRAWL_DEFAULTS, { maxDepth: 2, maxPages: 25 })
+  assert.deepEqual(CRAWL_DEFAULTS, { maxDepth: 2, maxPages: 25, timeLimitMs: 90_000 })
   assert.equal(investigation.maxDepth, 2)
   assert.equal(investigation.maxPages, 25)
+  assert.equal(investigation.timeLimitMs, 90_000)
 })
 
 test('rejects limits that aren\'t whole numbers in range', async () => {
-  for (const options of [{ maxDepth: -1 }, { maxDepth: 1.5 }, { maxDepth: '2' }, { maxPages: 0 }, { maxPages: Infinity }]) {
+  for (const options of [{ maxDepth: -1 }, { maxDepth: 1.5 }, { maxDepth: '2' }, { maxPages: 0 }, { maxPages: Infinity }, { timeLimitMs: 0 }, { timeLimitMs: -1 }, { timeLimitMs: '90' }, { timeLimitMs: NaN }]) {
     await assert.rejects(crawl(URL.A, options), RangeError, JSON.stringify(options))
   }
 })
@@ -650,4 +651,59 @@ test('after a redirect, the host it ended on waits too', async () => {
 
   // short waits for start (a.example); other waits because the redirect reached b.example
   assert.deepEqual(clock.sleeps, [1000, 1000])
+})
+
+/*************************************************************
+Time limit and time spent waiting
+*************************************************************/
+
+// fakeGetHtml, but every page takes `ms` on a fake clock
+function slowGetHtml (ms) {
+  const { getHtml, requests } = fakeGetHtml()
+  const clock = { time: 0 }
+  const slow = async url => {
+    clock.time += ms
+    return getHtml(url)
+  }
+  return { getHtml: slow, requests, now: () => clock.time }
+}
+
+test('stops starting new pages once the time limit has passed, and counts what was left', async () => {
+  // Each page takes 40 s: A ends at 40 s, B at 80 s, C starts before 90 s and ends at 120 s
+  const { getHtml, requests, now } = slowGetHtml(40_000)
+  const { investigation, pages } = await crawl(URL.A, { getHtml, now, robots: allowAllRobots, rateLimiter: noWaiting })
+
+  assert.deepEqual(requests.map(nameOf), ['A', 'B', 'C'])
+  assert.deepEqual(pages.map(page => nameOf(page.url)), ['A', 'B', 'C'])
+  assert.equal(investigation.status, 'done')
+  assert.equal(investigation.stopReason, 'timeLimit')
+  assert.equal(investigation.unfollowed, 5) // X, R, D, E, F were found but not visited
+})
+
+test('a crawl that finishes inside the time limit is complete', async () => {
+  const { getHtml, now } = slowGetHtml(1000)
+  const { investigation } = await crawl(URL.A, { getHtml, now, robots: allowAllRobots, rateLimiter: noWaiting })
+
+  assert.equal(investigation.stopReason, 'complete')
+  assert.equal(investigation.unfollowed, 0)
+})
+
+test('the page cap is reported when it stops the crawl before the time limit', async () => {
+  const { getHtml, now } = slowGetHtml(1000)
+  const { investigation } = await crawl(URL.A, { maxPages: 3, getHtml, now, robots: allowAllRobots, rateLimiter: noWaiting })
+
+  assert.equal(investigation.stopReason, 'pageCap')
+})
+
+test('the time spent waiting between requests is added up', async () => {
+  const { getHtml, rateLimiter } = rateWeb(SAME_HOST)
+  const { investigation } = await crawl('https://a.example/start', { getHtml, robots: allowAllRobots, rateLimiter })
+
+  assert.equal(investigation.waitedMs, 2000) // a.example/one and a.example/two each waited 1 s
+})
+
+test('no waits means waitedMs is 0', async () => {
+  const { getHtml } = fakeGetHtml()
+  const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
+  assert.equal(investigation.waitedMs, 0)
 })

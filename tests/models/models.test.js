@@ -67,6 +67,7 @@ test('createInvestigation starts running with no finish time or results', () => 
     startUrl: 'https://www.example.com/a',
     maxDepth: 2,
     maxPages: 25,
+    timeLimitMs: 90_000,
     now: new Date('2026-11-10T12:00:00Z')
   })
 
@@ -74,11 +75,13 @@ test('createInvestigation starts running with no finish time or results', () => 
     startUrl: 'https://www.example.com/a',
     maxDepth: 2,
     maxPages: 25,
+    timeLimitMs: 90_000,
     status: 'running',
     startedAt: '2026-11-10T12:00:00.000Z',
     finishedAt: null,
     pagesFetched: 0,
     unfollowed: 0,
+    waitedMs: 0,
     stopReason: null
   })
 })
@@ -89,9 +92,11 @@ test('finishInvestigation returns a finished copy with results and leaves the or
   const done = finishInvestigation(running, {
     pagesFetched: 10,
     unfollowed: 4,
+    waitedMs: 3200,
     stopReason: STOP_REASON.PAGE_CAP,
     now: new Date('2026-11-10T12:01:00Z')
   })
+  assert.equal(done.waitedMs, 3200)
   assert.equal(done.status, INVESTIGATION_STATUS.DONE) // done by default
   assert.equal(done.finishedAt, '2026-11-10T12:01:00.000Z')
   assert.equal(done.pagesFetched, 10)
@@ -102,4 +107,6 @@ test('finishInvestigation returns a finished copy with results and leaves the or
   const failed = finishInvestigation(running, { status: INVESTIGATION_STATUS.FAILED })
   assert.equal(failed.status, 'failed')
   assert.equal(failed.stopReason, 'complete') // complete by default
+  assert.equal(failed.waitedMs, 0) //            kept from the running investigation
+  assert.equal(STOP_REASON.TIME_LIMIT, 'timeLimit')
 })

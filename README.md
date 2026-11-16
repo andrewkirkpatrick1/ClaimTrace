@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, and requests to the same site are spaced at least a second apart. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, requests to the same site are spaced at least a second apart, and a crawl stops starting new pages after 90 seconds. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -146,7 +146,8 @@ Each value comes from the first place that has it, and the title and date record
 - **Rate limiting** (see [Rate limiting](#rate-limiting)): before each fetch, the crawler waits until at least 1 second has passed since its last request to that host finished, or longer if robots.txt asks for it.
 - **Out-of-scope links** (see [Scope](#scope)) become pages with status `outOfScope` as soon as they're found. They're never requested or queued, so they don't use up the page cap, but the link to them is kept in the graph.
 - The **page cap** (`--max-pages`, default 25) counts every fetch (request made), failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
-- The result is an **Investigation** (status, times, pages fetched, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
+- The **time limit** (90 s) is checked before each page is started. When it stops a crawl, the pages still queued are counted and reported the same way. A page already started is finished, so a crawl can run a few seconds past 90 s. See [Speed](#speed).
+- The result is an **Investigation** (status, times, pages fetched, time spent waiting between requests, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
 
 ```
 [ 3/25] depth 1  ok              https://www.example.com/...      <- progress, on stderr
@@ -154,7 +155,7 @@ Each value comes from the first place that has it, and the title and date record
 ====================================================================================================
 Crawl: https://www.example.com/news/some-article
 ====================================================================================================
-Status:    done, 18 pages in 21.4s (19 fetched, depth 2, cap 25)
+Status:    done, 18 pages in 21.4s (19 fetched, 11.2s waiting between requests, depth 2, cap 25)
 Stopped:   page cap reached, 6 pages found but not visited
 Links:     22 between these pages
 Skipped:   2 out of scope (social media, pdfs, paper sites), 1 blocked by robots.txt; kept as pages, not followed
@@ -208,7 +209,7 @@ A crawler can send requests much faster than a person clicking links, so ClaimTr
 
 - **At least 1 second**, or the site's robots.txt `Crawl-delay` if that's longer (`Crawl-delay: 5` = 5 s). A `Crawl-delay` over 10 s skips the site instead (see the table above).
 - **Measured from when the last request finished**, not when it started, so a site that took 8 s to answer still gets its full second of rest.
-- **Per host:** `www.example.com` and `example.com` wait separately; `http` and `https` on the same host share one wait. Requests to different hosts don't wait for each other, so a crawl that moves between sites barely waits at all.
+- **Per host:** `www.example.com` and `example.com` wait separately; `http` and `https` on the same host share one wait. Requests to different hosts don't wait for each other's timers, so a crawl that moves between sites barely waits at all. But the crawler fetches **one page at a time**, so while it waits for one host the whole crawl pauses, even if the next page in the queue is on another site (see [Speed](#speed) for why that's fine for now).
 - After a **redirect**, both the host asked for and the host it ended on wait before their next request.
 - Pages from the **dev cache** weren't requested, so they don't count and don't wait. Pages that are out of scope or blocked by robots.txt aren't requested either.
 - robots.txt downloads aren't spaced out: there's one per site, before its Crawl-delay is known.
@@ -222,6 +223,27 @@ Waits of 2 s or more get a line in the progress output, so a long Crawl-delay do
 ```
 
 The clock and the sleep are passed in, so the tests check every wait with a fake clock and never really sleep. The CLI tests turn the 1 s wait off with `CLAIMTRACE_MIN_DELAY_MS=0` (all their pages come from one local server), except one test that checks the real wait happens.
+
+### Speed
+
+The goal is a depth-2, 25-page crawl in about a minute. Real crawls of the sample articles (live, no cache, November 2026), timed by part:
+
+| Start article | Total | Fetching | Waiting between requests | robots.txt | Fetched / pages |
+|---|---|---|---|---|---|
+| CBS News | 22.4 s | 5.4 s | 13.1 s | 2.4 s | 25 / 32 (page cap reached) |
+| CNN live blog | 16.0 s | 4.9 s | 9.6 s | 0.7 s | 15 / 22 |
+| Fox News | 9.7 s | 4.0 s | 4.3 s | 0.9 s | 12 / 15 |
+| NBC News live blog | 5.3 s | 2.7 s | 0.7 s | 1.6 s | 5 / 10 |
+
+- **Waiting is the biggest part**, because most links stay on one or two sites (17 of the CBS crawl's 25 fetches were on cbsnews.com). Fetching several pages at once wouldn't change that: each site still gets one request a second. So the crawler stays one page at a time, which also keeps the order of pages the same on every run.
+- **The risk is slow sites**, not normal ones: 25 pages that each take the full 10 s timeout would take over 4 minutes. The **90 s time limit** (`CRAWL_DEFAULTS.timeLimitMs`) stops a crawl like that and reports what was left:
+
+```
+Status:    done, 15 pages in 8.6s (8 fetched, 7.0s waiting between requests, depth 2, cap 25)
+Stopped:   time limit reached (8 s), 18 pages found but not visited
+```
+
+(a real CBS crawl with the limit set to 8 s to show it; the default is 90 s and there's no option to change it.)
 
 ### When a page can't be used
 
@@ -260,7 +282,7 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 src/
 ├── cli.js                 entry point: reads urls, runs each through processPage, prints results
 ├── crawl/
-│   ├── crawler.js         breadth-first crawl: depth, page cap, redirects, links between pages
+│   ├── crawler.js         breadth-first crawl: depth, page cap, time limit, redirects, links between pages
 │   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)
 │   ├── robots.js          robots.txt parser and matcher (no network)
 │   ├── robotsChecker.js   downloads robots.txt once per site and answers "may we fetch this?"
@@ -268,7 +290,7 @@ src/
 ├── pipeline/
 │   └── processPage.js     fetch -> parse -> metadata -> body -> links for one url (returns data, never throws)
 ├── models/
-│   ├── investigation.js   one crawl: start url, depth, page cap, status, times
+│   ├── investigation.js   one crawl: start url, depth, page cap, time limit, status, times, stats
 │   ├── page.js            one page (graph node) and its fetch status
 │   └── link.js            one page linking to another (graph edge)
 ├── fetch/
@@ -299,6 +321,8 @@ examples/articles.txt      sample articles
 - **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
+- **The time limit isn't exact.** It's only checked between pages. A page started just before 90 s still downloads its site's robots.txt, waits for its turn and fetches, and each of those has its own limit of up to 10 s, so in the worst case a crawl ends about 30 s late.
+- **One page at a time.** While the crawler waits for one site, nothing else is fetched (see [Speed](#speed)).
 - **Rate limiting limits:**
   - A redirect that passes through a third host on the way isn't spaced out for that host.
   - Article mode (no `--depth`) doesn't wait between the urls you give it, or check robots.txt and scope: it only reads the pages you asked for.
@@ -317,7 +341,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt and rate limiting done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt, rate limiting and time limit done) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

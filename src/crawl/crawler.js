@@ -12,10 +12,13 @@ import {
   STOP_REASON
 } from '../models/investigation.js'
 
-export const CRAWL_DEFAULTS = Object.freeze({ maxDepth: 2, maxPages: 25 })
+// A crawl should take about a minute. Real depth-2,
+// 25-page crawls took 5-22 s, but 25 slow sites at the full 10 s timeout each
+// would take over 4 minutes, so the time limit stops a crawl that's going badly.
+export const CRAWL_DEFAULTS = Object.freeze({ maxDepth: 2, maxPages: 25, timeLimitMs: 90_000 })
 
 /*************************************************************
-crawl(startUrl, { maxDepth, maxPages, getHtml, robots, rateLimiter, onPage, onWait })
+crawl(startUrl, { maxDepth, maxPages, timeLimitMs, getHtml, robots, rateLimiter, now, onPage, onWait })
 Functionality: Breadth-first crawl from one article. Visits the start
   page (depth 0), then every page it links to (depth 1), then the
   pages those link to (depth 2), until maxDepth or the page cap.
@@ -43,16 +46,24 @@ Functionality: Breadth-first crawl from one article. Visits the start
   - Requests to the same host are spaced out (see rateLimiter.js): at
     least 1 s apart, or the site's robots.txt Crawl-delay if longer.
     Pages read from the dev cache weren't requested, so they don't
-    count and don't wait.
+    count and don't wait. The crawl fetches one page at a time, so
+    while it waits for one site, the whole crawl pauses.
+  - The time limit (90 s) is checked before each page is started. A
+    page already started is finished, so a crawl can run a few seconds
+    past it. Pages still queued are counted as unfollowed, as with the
+    page cap.
 
 IN:  startUrl
      maxDepth    - links away from the start to go (default 2)
      maxPages    - most pages to fetch (default 25)
+     timeLimitMs - no new page is started after this many milliseconds (default 90 s)
      getHtml     - how to get html: fetchHtml (default) or getCachedHtml
      robots      - robots.txt checker (default a new createRobotsChecker(),
                    which downloads robots.txt files; tests pass a fake)
      rateLimiter - spaces out requests to each host (default a new
                    createRateLimiter(); tests pass a fake that never waits)
+     now         - clock in milliseconds for the time limit (default
+                   performance.now; tests pass a fake)
      onPage      - called after each page, for progress updates:
                    { page, depth, fetched, maxPages, waiting, repeat, requested }
                    requested is false for pages that were never fetched
@@ -68,15 +79,18 @@ export async function crawl (startUrl, options = {}) {
   const {
     maxDepth = CRAWL_DEFAULTS.maxDepth,
     maxPages = CRAWL_DEFAULTS.maxPages,
+    timeLimitMs = CRAWL_DEFAULTS.timeLimitMs,
     getHtml = fetchHtml,
     robots = createRobotsChecker(), // a new one per crawl, so robots.txt is read fresh each time
     rateLimiter = createRateLimiter(),
+    now = () => performance.now(),
     onPage = () => {},
     onWait = () => {}
   } = options
-  checkLimits(maxDepth, maxPages)
+  checkLimits(maxDepth, maxPages, timeLimitMs)
 
-  const investigation = createInvestigation({ startUrl, maxDepth, maxPages })
+  const investigation = createInvestigation({ startUrl, maxDepth, maxPages, timeLimitMs })
+  const startedAt = now()
 
   // Each queue item knows its own depth. Breadth-first = take from the front, add to the back.
   const queue = []
@@ -89,6 +103,8 @@ export async function crawl (startUrl, options = {}) {
   const aliases = new Map() //    normalized requested url -> normalized final url (redirects)
   const foundLinks = []
   let fetched = 0
+  let waitedMs = 0
+  let outOfTime = false
 
   // A page that's kept without being fetched (out of scope, blocked by robots.txt)
   const recordUnfetched = page => {
@@ -112,6 +128,12 @@ export async function crawl (startUrl, options = {}) {
   addUrl(startUrl, 0)
 
   while (queue.length > 0 && fetched < maxPages) {
+    // Checked before taking the next url, so it stays in the queue and is counted as unfollowed
+    if (now() - startedAt >= timeLimitMs) {
+      outOfTime = true
+      break
+    }
+
     const { url, depth } = queue.shift()
 
     // A redirect may already have reached this page: if R was fetched before C and
@@ -127,7 +149,7 @@ export async function crawl (startUrl, options = {}) {
     }
 
     // Wait our turn for this host, then fetch
-    await rateLimiter.wait(url, { crawlDelay: permission.crawlDelay, onWait })
+    waitedMs += await rateLimiter.wait(url, { crawlDelay: permission.crawlDelay, onWait })
     const result = await processPage(url, { getHtml, depth })
     fetched++
 
@@ -166,16 +188,19 @@ export async function crawl (startUrl, options = {}) {
   const startPage = pagesByKey.values().next().value
   const startFailed = !wasFetched(startPage)
 
-  // Anything still queued was found but never visited because of the page cap,
-  // except pages a redirect already reached (they'd have been skipped anyway)
+  // Anything still queued was found but never visited because of the page cap or
+  // the time limit, except pages a redirect already reached (they'd have been skipped anyway)
   const unvisited = queue.filter(item => !pagesByKey.has(keyOf(item.url)))
+  let stopReason = STOP_REASON.COMPLETE
+  if (unvisited.length > 0) stopReason = outOfTime ? STOP_REASON.TIME_LIMIT : STOP_REASON.PAGE_CAP
 
   return {
     investigation: finishInvestigation(investigation, {
       status: startFailed ? INVESTIGATION_STATUS.FAILED : INVESTIGATION_STATUS.DONE,
       pagesFetched: fetched,
       unfollowed: unvisited.length,
-      stopReason: unvisited.length > 0 ? STOP_REASON.PAGE_CAP : STOP_REASON.COMPLETE
+      waitedMs: Math.round(waitedMs),
+      stopReason
     }),
     pages: [...pagesByKey.values()],
     links: connectLinks(foundLinks, aliases, pagesByKey)
@@ -253,11 +278,14 @@ function keyOf (url) {
   return normalizeUrl(url) ?? url
 }
 
-function checkLimits (maxDepth, maxPages) {
+function checkLimits (maxDepth, maxPages, timeLimitMs) {
   if (!Number.isInteger(maxDepth) || maxDepth < 0) {
     throw new RangeError(`maxDepth must be a whole number 0 or more, got ${maxDepth}`)
   }
   if (!Number.isInteger(maxPages) || maxPages < 1) {
     throw new RangeError(`maxPages must be a whole number 1 or more, got ${maxPages}`)
+  }
+  if (typeof timeLimitMs !== 'number' || !(timeLimitMs > 0)) {
+    throw new RangeError(`timeLimitMs must be a number above 0, got ${timeLimitMs}`)
   }
 }

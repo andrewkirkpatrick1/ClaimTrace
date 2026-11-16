@@ -134,7 +134,7 @@ test('--depth crawls from the url and prints every page by depth', async () => {
 
   assert.equal(code, 0)
   assert.match(stdout, new RegExp(`Crawl: ${site.url('/crawl/start')}`))
-  assert.match(stdout, /Status: +done, 4 pages in [\d.]+s \(4 fetched, depth 1, cap 25\)/)
+  assert.match(stdout, /Status: +done, 4 pages in [\d.]+s \(4 fetched, 0\.0s waiting between requests, depth 1, cap 25\)/)
   assert.match(stdout, /Stopped: +every page within depth 1 was visited/)
   assert.match(stdout, /Links: +3 between these pages/)
   assert.match(stdout, /Depth 0\n +1\. \[ok\] Start/)
@@ -160,7 +160,7 @@ test('--depth follows the site\'s robots.txt, reading it once', async () => {
   assert.ok(!paths.includes('/crawl/c'), '/crawl/c is never requested')
   assert.match(stdout, /\[blockedByRobots\] .*\/crawl\/c\n +Blocked by robots\.txt \(Disallow: \/crawl\/c\), not fetched/)
   assert.match(stdout, /Skipped: +1 blocked by robots\.txt/)
-  assert.match(stdout, /\(3 fetched, depth 1, cap 25\)/)
+  assert.match(stdout, /\(3 fetched, [\d.]+s waiting between requests, depth 1, cap 25\)/)
   assert.match(stderr, /^\[ -\/25\] depth 1  blockedByRobots .*\/crawl\/c$/m)
 })
 
@@ -196,7 +196,7 @@ test('--max-pages caps the crawl and reports what was left', async () => {
   await site.close()
 
   assert.equal(code, 0)
-  assert.match(stdout, /2 pages in .*\(2 fetched, depth 2, cap 2\)/)
+  assert.match(stdout, /2 pages in .*\(2 fetched, .*, depth 2, cap 2\)/)
   assert.match(stdout, /Stopped: +page cap reached, 3 pages found but not visited/)
 })
 
@@ -206,7 +206,7 @@ test('a crawl whose start page fails says so', async () => {
   await site.close()
 
   assert.equal(code, 0)
-  assert.match(stdout, /Status: +failed, 1 pages/)
+  assert.match(stdout, /Status: +failed, 1 page in/)
 })
 
 test('bad --depth and --max-pages values exit 1 with a message', async () => {
