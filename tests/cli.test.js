@@ -190,6 +190,69 @@ test('a bad CLAIMTRACE_MIN_DELAY_MS exits 1 with a message', async () => {
   assert.match(stderr, /CLAIMTRACE_MIN_DELAY_MS must be a whole number 0 or more/)
 })
 
+test('--json saves the crawl as a JSON file, and still prints the report', async () => {
+  const site = await startCrawlSite()
+  const file = path.join(tempDir, 'crawl.json')
+  fs.writeFileSync(file, 'an old file to replace')
+  const { code, stdout } = await runCli(['--depth', '1', '--json', file, site.url('/crawl/start')])
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.match(stdout, /Status: +done, 4 pages/)
+  assert.match(stdout, new RegExp(`Saved: +${file}`))
+
+  const saved = JSON.parse(fs.readFileSync(file, 'utf-8'))
+  assert.deepEqual(Object.keys(saved), ['investigation', 'pages', 'links'])
+  assert.equal(saved.investigation.startUrl, site.url('/crawl/start'))
+  assert.equal(saved.investigation.status, 'done')
+  assert.equal(saved.investigation.pagesFetched, 4)
+  assert.deepEqual(saved.pages.map(page => [page.url.replace(/^.*\/crawl/, ''), page.fetchStatus]), [
+    ['/start', 'ok'], ['/b', 'ok'], ['/c', 'ok'], ['/missing', 'failed']
+  ])
+  assert.equal(saved.links.length, 3)
+})
+
+test('--json saves a failed crawl too', async () => {
+  const site = await startCrawlSite()
+  const file = path.join(tempDir, 'failed.json')
+  const { code } = await runCli(['--depth', '1', '--json', file, site.url('/crawl/missing')])
+  await site.close()
+
+  assert.equal(code, 0)
+  const saved = JSON.parse(fs.readFileSync(file, 'utf-8'))
+  assert.equal(saved.investigation.status, 'failed')
+  assert.equal(saved.pages[0].error, 'Response failed: 404 Not Found')
+})
+
+test('--json takes one url, and nothing is fetched if there are more', async () => {
+  const site = await startCrawlSite()
+  const file = path.join(tempDir, 'two.json')
+  const { code, stderr } = await runCli(['--depth', '1', '--json', file, site.url('/crawl/start'), site.url('/crawl/b')])
+  await site.close()
+
+  assert.equal(code, 1)
+  assert.match(stderr, /--json saves one crawl, so it takes one url \(got 2\)/)
+  assert.deepEqual(site.requests, [])
+  assert.ok(!fs.existsSync(file))
+})
+
+test('--json into a folder that doesn\'t exist prints the report, then exits 1', async () => {
+  const site = await startCrawlSite()
+  const file = path.join(tempDir, 'no-such-folder', 'crawl.json')
+  const { code, stdout, stderr } = await runCli(['--depth', '1', '--json', file, site.url('/crawl/start')])
+  await site.close()
+
+  assert.equal(code, 1)
+  assert.match(stdout, /Status: +done, 4 pages/)
+  assert.match(stderr, /Could not write --json file: ENOENT/)
+})
+
+test('--json without --depth exits 1', async () => {
+  const { code, stderr } = await runCli(['--json', path.join(tempDir, 'x.json'), 'https://a.example/'])
+  assert.equal(code, 1)
+  assert.match(stderr, /--json only applies to crawls/)
+})
+
 test('--max-pages caps the crawl and reports what was left', async () => {
   const site = await startCrawlSite()
   const { code, stdout } = await runCli(['--depth', '2', '--max-pages', '2', site.url('/crawl/start')])

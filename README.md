@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, requests to the same site are spaced at least a second apart, and a crawl stops starting new pages after 90 seconds. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, requests to the same site are spaced at least a second apart, a crawl stops starting new pages after 90 seconds, and a crawl can be saved as JSON. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -54,6 +54,9 @@ npm run demo
 # Crawl: follow source links 2 levels deep, up to 25 pages
 npm run crawl -- https://www.example.com/news/some-article
 npm start -- --depth 1 --max-pages 10 https://www.example.com/news/some-article
+
+# Crawl and also save the result as JSON (one url; replaces the file if it's there)
+npm run crawl -- --json crawl.json 'https://www.example.com/news/some-article'
 ```
 
 > Crawls wait at least 1 second between requests to the same site (see [Rate limiting](#rate-limiting)), so a crawl of many pages on one site takes a little while. Use `--cache` when re-running: pages from the cache aren't requested, so they don't wait.
@@ -80,7 +83,7 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 
 - **Extraction** (`tests/extract/`) runs against small hand-written pages in `tests/fixtures/`, modeled on real ones: a regular article with every kind of link that should be skipped, a live blog, a page with no schema, and a page with no article. Real news pages aren't stored in the repo.
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
-- **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file` and `--cache`.
+- **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls and `--json`.
 
 The cache tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR`), so your own `.cache/` is never changed.
 
@@ -266,6 +269,104 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 - **Size cap:** 20 MB, well above the largest real article seen so far (a 6.3 MB live blog). The `Content-Length` header is checked first, but since it can be missing or wrong, the page is also read in chunks and counted, stopping as soon as it goes over.
 - **Readable network errors:** fetch reports every network problem as just "fetch failed". The real reason is in `error.cause.code` (`ENOTFOUND`, `ECONNREFUSED`, certificate errors...), which is turned into a short message.
 
+### JSON output
+
+`--json <file>` saves a crawl to a file as well as printing the report (`src/output/jsonWriter.js`). The file is exactly what `crawl()` returns, `{ investigation, pages, links }`, which is what Milestone 4 stores in the database and Milestone 5's API returns. A trimmed example from a real crawl:
+
+```json
+{
+  "investigation": {
+    "startUrl": "https://www.cbsnews.com/news/hegseth-fort-hood-shooter-execution-public-nidal-hasan/",
+    "maxDepth": 1,
+    "maxPages": 6,
+    "timeLimitMs": 90000,
+    "status": "done",
+    "startedAt": "2026-11-16T01:05:09.148Z",
+    "finishedAt": "2026-11-16T01:05:11.347Z",
+    "pagesFetched": 6,
+    "unfollowed": 7,
+    "waitedMs": 0,
+    "stopReason": "pageCap"
+  },
+  "pages": [
+    {
+      "url": "https://www.cbsnews.com/news/hegseth-fort-hood-shooter-execution-public-nidal-hasan/",
+      "requestedUrl": "https://www.cbsnews.com/news/hegseth-fort-hood-shooter-execution-public-nidal-hasan/",
+      "depth": 0,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Fort Hood shooter's execution will be livestreamed, Pentagon says",
+      "titleSource": "schema:headline",
+      "siteName": "CBS News",
+      "author": "Eleanor Watson, Joe Walsh",
+      "date": "2026-10-08T21:42:00.000Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://www.supremecourt.gov/DocketPDF/24/24-5225/321399/20240801144159941_Hasan%20SCOTUS%20Petition.pdf",
+      "requestedUrl": "https://www.supremecourt.gov/DocketPDF/24/24-5225/321399/20240801144159941_Hasan%20SCOTUS%20Petition.pdf",
+      "depth": 1,
+      "fetchStatus": "outOfScope",
+      "statusCode": null,
+      "error": "Out of scope: pdf, not fetched",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    }
+  ],
+  "links": [
+    {
+      "source": "https://www.cbsnews.com/news/hegseth-fort-hood-shooter-execution-public-nidal-hasan/",
+      "target": "https://www.cbsnews.com/texas/news/nidal-hasan-execution-date-fort-hood-firing-squad-october-2026/",
+      "linkText": "faces a firing squad on Dec. 3",
+      "contextSentence": "The U.S. military plans to livestream the execution of Nidal Hasan, ... when he faces a firing squad on Dec. 3, a Pentagon official said.",
+      "isInternal": true
+    }
+  ]
+}
+```
+
+**investigation** (one crawl)
+
+| Field | Meaning |
+|---|---|
+| `startUrl`, `maxDepth`, `maxPages`, `timeLimitMs` | what the crawl was asked to do |
+| `status` | `done`, or `failed` if the start page couldn't be fetched |
+| `startedAt`, `finishedAt` | ISO times |
+| `pagesFetched` | requests made (counts toward `maxPages`) |
+| `unfollowed` | pages found but not visited because of the page cap or the time limit |
+| `waitedMs` | time spent waiting between requests to the same site |
+| `stopReason` | `complete`, `pageCap` or `timeLimit` |
+
+**pages** (the graph's nodes, in the order they were visited)
+
+| Field | Meaning |
+|---|---|
+| `url` | the page's address after redirects; unique within a crawl |
+| `requestedUrl` | the address that was linked to (differs from `url` after a redirect) |
+| `depth` | links away from the start page (0, 1 or 2) |
+| `fetchStatus`, `statusCode`, `error` | what happened when fetching it (see [When a page can't be used](#when-a-page-cant-be-used)) |
+| `title`, `siteName`, `author`, `date` | from the page, `null` when unknown or when the page wasn't fetched; never guessed |
+| `titleSource`, `dateSource` | where the title and date were found, e.g. `schema:datePublished` |
+
+**links** (the graph's edges)
+
+| Field | Meaning |
+|---|---|
+| `source`, `target` | the `url` of the page the link is on, and of the page it reached |
+| `linkText`, `contextSentence` | the link's text and the sentence around it |
+| `isInternal` | true when both pages are on the same site |
+
+A link means "links to", nothing more. Links point at pages by url because a url appears only once in a crawl; the database will give each page an id of its own.
+
+- `--json` only works with `--depth`, and with **one** url: one file holds one investigation. With more urls nothing is fetched and the command exits with an error.
+- An existing file is replaced. A crawl whose start page failed is still saved, since that's a result too.
+- If the file can't be written (a missing folder, no permission), the report is still printed, then the command explains why and exits with 1.
+
 ### Crawler identity
 
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
@@ -309,7 +410,8 @@ src/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
 └── output/
-    └── consolePrinter.js  readable terminal output
+    ├── consolePrinter.js  readable terminal output
+    └── jsonWriter.js      saves a crawl as a JSON file (--json)
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class and sequence diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
@@ -341,7 +443,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt, rate limiting and time limit done) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt, rate limiting, time limit and JSON output done; wrap-up left) |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

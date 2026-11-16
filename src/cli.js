@@ -6,15 +6,17 @@ import { processPage } from './pipeline/processPage.js'
 import { crawl, CRAWL_DEFAULTS } from './crawl/crawler.js'
 import { createRateLimiter, RATE_LIMITS } from './crawl/rateLimiter.js'
 import { printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait } from './output/consolePrinter.js'
+import { writeCrawlJson } from './output/jsonWriter.js'
 
 const USAGE = `Usage:
   node src/cli.js [--cache] <url> [more urls...]
   node src/cli.js [--cache] --file <file with one url per line>
-  node src/cli.js [--cache] --depth <n> [--max-pages <n>] <url>
+  node src/cli.js [--cache] --depth <n> [--max-pages <n>] [--json <file>] <url>
 
 Options:
   --depth       Crawl: follow links this many levels from each url (2 in v1)
   --max-pages   Crawl page cap: the most pages to fetch per crawl (default ${CRAWL_DEFAULTS.maxPages})
+  --json        Crawl: also save the result to this file as JSON (one url only; replaces the file)
   --cache       Use the dev html cache in .cache/html (saves repeat downloads)
   -f, --file    Read urls from a text file (blank lines and # comments are ignored)
   -h, --help    Show this message
@@ -51,6 +53,18 @@ async function readUrlFile (filePath) {
     .filter(line => line && !line.startsWith('#'))
 }
 
+// Saves a crawl as JSON. The report has already been printed, so if the
+// file can't be written the crawl's results are still on the screen.
+async function saveJson (filePath, result) {
+  try {
+    await writeCrawlJson(filePath, result)
+    console.log(`Saved:     ${filePath}`)
+  } catch (error) {
+    console.error(`Could not write --json file: ${error.message}`)
+    process.exitCode = 1
+  }
+}
+
 async function main () {
   let options
   try {
@@ -60,6 +74,7 @@ async function main () {
         cache: { type: 'boolean', default: false },
         depth: { type: 'string' },
         'max-pages': { type: 'string' },
+        json: { type: 'string' },
         file: { type: 'string', short: 'f' },
         help: { type: 'boolean', short: 'h', default: false }
       }
@@ -104,6 +119,13 @@ async function main () {
     const minDelayMs = readMinDelay()
     if (maxDepth === null || maxPages === null || minDelayMs === null) return
 
+    // One file holds one investigation. Checked before crawling, so nothing is fetched for nothing.
+    if (values.json !== undefined && urls.length > 1) {
+      console.error(`--json saves one crawl, so it takes one url (got ${urls.length})`)
+      process.exitCode = 1
+      return
+    }
+
     // One rate limiter for the whole run, so crawling two urls in a row
     // doesn't send a second crawl's first request straight after the first's last
     const rateLimiter = createRateLimiter({ minDelayMs })
@@ -111,14 +133,17 @@ async function main () {
     for (const url of urls) {
       const result = await crawl(url, { maxDepth, maxPages, getHtml, rateLimiter, onPage: printCrawlProgress, onWait: printCrawlWait })
       printCrawl(result)
+      if (values.json !== undefined) await saveJson(values.json, result)
     }
     return
   }
 
-  if (values['max-pages'] !== undefined) {
-    console.error('--max-pages only applies to crawls, add --depth <n>')
-    process.exitCode = 1
-    return
+  for (const option of ['max-pages', 'json']) {
+    if (values[option] !== undefined) {
+      console.error(`--${option} only applies to crawls, add --depth <n>`)
+      process.exitCode = 1
+      return
+    }
   }
 
   // One article at a time so each article's output stays together and in order
