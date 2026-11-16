@@ -12,8 +12,12 @@ sequenceDiagram
     participant Rate as rateLimiter
     participant PP as processPage
     participant Out as consolePrinter / jsonWriter
+    participant Store as investigationStore
 
-    Dev->>CLI: npm run crawl -- [--max-pages n] [--json file] <url>
+    Dev->>CLI: npm run crawl -- [--max-pages n] [--json file] [--save] <url>
+    opt --save
+        Note over CLI,Store: openDatabase() before crawling, so a database that can't be used stops the command now
+    end
     CLI->>Crawl: crawl(url, { maxDepth, maxPages, getHtml, rateLimiter, onPage, onWait })
     Crawl->>Scope: shouldFollow(start url)
     Note over Crawl: queue = [{ start url, depth 0 }]
@@ -57,3 +61,8 @@ sequenceDiagram
     Crawl-->>CLI: { investigation, pages, links }
     CLI->>Out: printCrawl(result), then writeCrawlJson(file, result) if --json
     Out-->>Dev: report on stdout (+ the JSON file)
+    opt --save
+        CLI->>Store: saveCrawl(db, result), one transaction
+        Store-->>CLI: new investigation id
+        CLI-->>Dev: "Saved: investigation N (show it again with --show N)"
+    end

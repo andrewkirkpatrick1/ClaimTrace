@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–3 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch) and saving the result as JSON. Milestone 4, saving results to a database, is in progress. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–4 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -42,6 +42,7 @@ With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article 
 - follows each site's robots.txt ([robots.txt](#robotstxt)) and waits at least a second between requests to the same site ([Rate limiting](#rate-limiting))
 - stops at 25 pages or 90 seconds, and says how many pages it found but didn't visit ([Speed](#speed))
 - can save the whole result as JSON with `--json` ([JSON output](#json-output))
+- can save it in a database with `--save`, then list saved crawls with `--list` and print one again with `--show <id>`, with no crawling ([Database](#database))
 
 ## Getting started
 
@@ -303,7 +304,7 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 
 ### JSON output
 
-`--json <file>` saves a crawl to a file as well as printing the report (`src/output/jsonWriter.js`). The file is exactly what `crawl()` returns, `{ investigation, pages, links }`, which is what Milestone 4 stores in the database and Milestone 5's API returns. A trimmed example from a real crawl:
+`--json <file>` saves a crawl to a file as well as printing the report (`src/output/jsonWriter.js`). The file is exactly what `crawl()` returns, `{ investigation, pages, links }`: the same shape the [database](#database) stores and reads back, and that Milestone 5's API will return. A trimmed example from a real crawl:
 
 ```json
 {
@@ -393,7 +394,7 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 | `linkText`, `contextSentence` | the link's text and the sentence around it |
 | `isInternal` | true when both pages are on the same site |
 
-A link means "links to", nothing more. Links point at pages by url because a url appears only once in a crawl; the database will give each page an id of its own.
+A link means "links to", nothing more. Links point at pages by url because a url appears only once in a crawl; in the [database](#database) each page also has an id of its own.
 
 - `--json` only works with `--depth`, and with **one** url: one file holds one investigation. With more urls nothing is fetched and the command exits with an error.
 - An existing file is replaced. A crawl whose start page failed is still saved, since that's a result too.
@@ -401,7 +402,7 @@ A link means "links to", nothing more. Links point at pages by url because a url
 
 ### Database
 
-Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** crawls can be saved from the command line and read back after a restart (below). Importing JSON files and the wrap-up are still to come.
+Crawls can be saved in a SQLite database (`src/db/`) and read back later, after the program has stopped and started again, exactly as they were saved.
 
 **From the command line:**
 
@@ -451,7 +452,7 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.3.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+User-Agent: ClaimTraceBot/0.4.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
 The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. It's also the name robots.txt rules are matched against (see [robots.txt](#robotstxt)). The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
@@ -517,6 +518,12 @@ examples/articles.txt      sample articles
   - robots.txt is read once per crawl rather than refreshed every 24 hours, which only matters for crawls much longer than v1's.
   - Some sites (WSJ and Reuters, for example) disallow every crawler they don't list by name, so all their pages come out `blockedByRobots`, including when they're the start page.
 - **Topic and section pages are followed like articles** when an article links to them (a site's "Faith & Values" page, a homepage). Their dates can be misleading: one topic page gave today's date in its `dc.date` tag. The date's source is always shown, but nothing checks whether a page is really an article.
+- **Saving limits:**
+  - A crawl is saved once it has finished, so one stopped part way (Ctrl+C) isn't saved. Saving while a crawl runs comes with the background crawls of Milestone 5.
+  - Saved investigations can't be deleted from the command line yet (the `sqlite3` tool can, and deleting an investigation removes its pages and links).
+  - A `--json` file can't be loaded into the database. That was left out until it's needed, possibly for the demo investigations in Milestone 10.
+  - `node:sqlite` is still marked experimental in Node 22, so Node prints a warning (hidden by the npm scripts), and its API could still change.
+  - Once ClaimTrace is hosted, the database file needs a disk that's kept across restarts, which some free hosting plans don't have.
 - **The out-of-scope list is short and fixed.** Other social sites (LinkedIn, Threads, Bluesky...) and paper sites other than doi.org and arXiv are still fetched like any other page.
 
 ## Roadmap
@@ -528,7 +535,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
-| 4 | Save results to a database | In progress |
+| 4 | Save results to a database | ✅ Done |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |
 | 7 | Connect front end and back end, with live progress | Planned |

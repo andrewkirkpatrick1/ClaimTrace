@@ -10,8 +10,8 @@ Saves a crawl as a JSON file, in exactly the shape crawl() returns:
     "links": [ { source, target, linkText, ... }, ... ]
   }
 
-Milestone 4 reads these files into the database, and the API in
-Milestone 5 returns the same data. A link's source and target are
+The database (src/db/) stores and reads back the same shape, and
+the API in Milestone 5 will return it. A link's source and target are
 page urls: a url appears only once in a crawl, so it identifies the page.
 *************************************************************/
 
