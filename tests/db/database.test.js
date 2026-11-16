@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openDatabase, closeDatabase, SCHEMA_VERSION, IN_MEMORY } from '../../src/db/database.js'
+import { openDatabase, closeDatabase, inTransaction, SCHEMA_VERSION, IN_MEMORY } from '../../src/db/database.js'
 
 // These tests write rows with plain SQL, to check the tables' rules on their
 // own. Saving whole crawls (saveCrawl) is tested in its own file.
@@ -196,5 +196,42 @@ test('values must have the right type, and only unknown-able fields can be null'
   // ...but its title and date can be unknown
   const row = db.prepare('SELECT title, date FROM pages WHERE id = ?').get(a)
   assert.deepEqual({ ...row }, { title: null, date: null })
+  await closeDatabase(db)
+})
+
+test('inTransaction keeps everything work writes, and returns what work returns', async () => {
+  const db = await openDatabase(IN_MEMORY)
+
+  const id = inTransaction(db, () => {
+    const investigationId = addInvestigation(db)
+    addPage(db, investigationId, 'https://a.example/start')
+    return investigationId
+  })
+
+  assert.equal(id, 1)
+  assert.equal(countRows(db, 'pages'), 1)
+  await closeDatabase(db)
+})
+
+test('inTransaction keeps nothing when work throws, and passes the error on', async () => {
+  const db = await openDatabase(IN_MEMORY)
+
+  assert.throws(() => inTransaction(db, () => {
+    addInvestigation(db)
+    throw new Error('something went wrong')
+  }), /something went wrong/)
+
+  assert.equal(countRows(db, 'investigations'), 0)
+  await closeDatabase(db)
+})
+
+test('inTransaction refuses async work and keeps nothing', async () => {
+  const db = await openDatabase(IN_MEMORY)
+
+  assert.throws(() => inTransaction(db, async () => {
+    addInvestigation(db)
+  }), /work must be synchronous/)
+
+  assert.equal(countRows(db, 'investigations'), 0)
   await closeDatabase(db)
 })

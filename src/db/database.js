@@ -85,17 +85,40 @@ export async function closeDatabase (db) {
   db.close()
 }
 
-// Creates the tables and records the version in one transaction: if any
-// statement fails, nothing is kept and the version stays 0, so the next
-// open tries again from the start instead of finding half a schema.
-function createTables (db, schema) {
+/*************************************************************
+inTransaction(db, work)
+Functionality: Runs work() as one transaction: everything it writes
+  is kept together (COMMIT), or, if it throws, none of it is
+  (ROLLBACK) and the error is passed on. Used by src/db/ only.
+
+  work must be synchronous, with no await inside. While it paused,
+  other code could run SQL on the same connection, and that SQL would
+  become part of this transaction. An async work (one that returns a
+  promise) is refused and rolled back.
+
+IN:  db   - database handle from openDatabase
+     work - function that writes to db
+OUT: whatever work returns
+*************************************************************/
+export function inTransaction (db, work) {
   db.exec('BEGIN')
   try {
-    db.exec(schema)
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`) // PRAGMA can't take ? parameters; this is our own number
+    const result = work()
+    if (result instanceof Promise) throw new TypeError('inTransaction: work must be synchronous (no async or await)')
     db.exec('COMMIT')
+    return result
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
   }
+}
+
+// Creates the tables and records the version in one transaction: if any
+// statement fails, nothing is kept and the version stays 0, so the next
+// open tries again from the start instead of finding half a schema.
+function createTables (db, schema) {
+  inTransaction(db, () => {
+    db.exec(schema)
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`) // PRAGMA can't take ? parameters; this is our own number
+  })
 }

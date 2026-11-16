@@ -3,6 +3,8 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseHtml } from '../src/extract/parseHtml.js'
+import { crawl } from '../src/crawl/crawler.js'
+import { createFetchResult } from '../src/fetch/httpClient.js'
 
 const FIXTURES_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures')
 
@@ -105,3 +107,42 @@ export const noWaiting = Object.freeze({
   wait: async () => 0,
   record: () => {}
 })
+
+/*************************************************************
+sampleCrawl()
+A real crawl result (from crawl()) over a tiny fake web, for tests
+that need one to save or write out:
+
+  a.example/start  (ok)   -> b.example/story  (ok, another site)
+                          -> c.example/gone   (404, failed)
+                          -> x.com/...        (out of scope, not fetched)
+                          -> a.example/more   (ok, same site)
+
+Pages come out in the order: start, x.com, story, gone, more (the
+x.com page is recorded as soon as it's found).
+*************************************************************/
+export async function sampleCrawl () {
+  const web = {
+    'https://a.example/start': articleHtml('Start', [
+      'https://b.example/story',
+      'https://c.example/gone',
+      'https://x.com/someone/status/1',
+      'https://a.example/more'
+    ]),
+    'https://b.example/story': articleHtml('Story'),
+    'https://a.example/more': articleHtml('More')
+  }
+  const getHtml = async url => {
+    const result = createFetchResult(url)
+    result.finalUrl = url
+    if (web[url]) {
+      result.statusCode = 200
+      result.html = web[url]
+    } else {
+      result.statusCode = 404
+      result.error = 'Response failed: 404 Not Found'
+    }
+    return result
+  }
+  return crawl('https://a.example/start', { maxDepth: 1, getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
+}

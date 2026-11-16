@@ -395,7 +395,7 @@ A link means "links to", nothing more. Links point at pages by url because a url
 
 ### Database
 
-Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables and opening the database are done; saving crawls, reading them back and the CLI options come next.
+Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables, opening the database and saving a crawl are done; reading crawls back and the CLI options come next.
 
 **Why SQLite.** SQLite keeps the whole database in one file, which ClaimTrace reads and writes directly: there's no database server to install or run, and Node includes it (`node:sqlite`, Node 22.13+), so it adds no dependency. Once ClaimTrace is a website, visitors reach the data through its server, which opens the file on its own disk, so one server and one file serve everyone. A setup with several servers, or a host with no disk that lasts, would need a database server such as Postgres instead. All database code stays in `src/db/` and its functions are async (although SQLite doesn't need it), so that change would stay there.
 
@@ -411,6 +411,12 @@ Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is 
 | `STRICT` tables, `is_internal` is 0 or 1 | SQLite normally stores any value in any column; `STRICT` makes it check types. It has no true/false type |
 
 Links have no `investigation_id` of their own: a link belongs to its source page's investigation, and storing it twice would let the two disagree. Status values (`fetch_status`, `status`, `stop_reason`) aren't checked by the database, so the lists in `src/models/` stay the only place to change them. An index on `links.target_page_id` makes "links to this page" as quick to find as "links from this page".
+
+**Saving a crawl** (`saveCrawl` in `src/db/investigationStore.js`) writes the investigation, then its pages in visit order, then its links, and returns the new investigation's id:
+
+- Each row needs an id from the row before it. SQLite picks a page's id when it's inserted, so while the pages go in, a lookup from url to new page id is filled, and each link's source and target urls are turned into page ids with it. The lookup only holds this crawl's pages, so a link can't end up pointing at another investigation's page.
+- It's one transaction: if anything fails part way (a link to a url that isn't one of the pages, a value a table refuses), everything already written for that crawl is undone, so the database never holds half a crawl.
+- The SQL uses named parameters (`:startUrl`) filled from the page and investigation objects. A field the database has no column for is refused ("Unknown named parameter"), so a new field added to a model can't be silently dropped.
 
 **Opening the database** (`openDatabase` in `src/db/database.js`):
 
@@ -460,7 +466,8 @@ src/
 │   └── text.js            shared text helpers
 ├── db/
 │   ├── database.js        opens the SQLite database: creates it, turns on foreign keys, checks the schema version
-│   └── schema.sql         the tables: investigations, pages, links
+│   ├── schema.sql         the tables: investigations, pages, links
+│   └── investigationStore.js  saves a crawl result to the tables (saveCrawl)
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
