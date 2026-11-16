@@ -8,6 +8,8 @@ classDiagram
         <<entry point>>
         -main()
         -readUrlFile(filePath) String[]
+        -readMinDelay() Number
+        -saveJson(filePath, result)
     }
 
     class processPage["pipeline/processPage.js"] {
@@ -20,6 +22,7 @@ classDiagram
             <<module>>
             +FETCH_LIMITS: timeoutMs, maxBytes
             +fetchHtml(url, timeoutMs, maxBytes) Promise~FetchResult~
+            +fetchText(url, accept, contentTypes, timeoutMs, maxBytes) Promise~TextResult~
             +describeFetchError(error) String
             +createFetchResult(url) FetchResult
         }
@@ -35,6 +38,38 @@ classDiagram
         class urlToFilename["urlToFilename.js"] {
             <<module>>
             +urlToFilename(url) FilenameResult
+        }
+    }
+
+    namespace crawl {
+        class crawler["crawler.js"] {
+            <<module>>
+            +CRAWL_DEFAULTS: maxDepth, maxPages, timeLimitMs
+            +crawl(startUrl, options) Promise~CrawlResult~
+            -checkFinalUrl(result, requestedUrl, robots)
+            -connectLinks(foundLinks, aliases, pagesByKey) Link[]
+        }
+        class scope["scope.js"] {
+            <<module>>
+            +shouldFollow(url) follow, reason
+        }
+        class robots["robots.js"] {
+            <<pure, no network>>
+            +parseRobotsTxt(text) Group[]
+            +rulesFor(groups, botName) rules, crawlDelay
+            +isAllowed(rules, path) allowed, rule
+        }
+        class robotsChecker["robotsChecker.js"] {
+            <<module>>
+            +ROBOTS_LIMITS: timeoutMs, maxBytes
+            +MAX_CRAWL_DELAY_SECONDS: 10
+            +fetchRobotsTxt(robotsUrl) Promise~TextResult~
+            +createRobotsChecker(getRobotsTxt, botName) check(url)
+        }
+        class rateLimiter["rateLimiter.js"] {
+            <<module>>
+            +RATE_LIMITS: minDelayMs
+            +createRateLimiter(minDelayMs, now, sleep) wait, record
         }
     }
 
@@ -84,7 +119,8 @@ classDiagram
             url, requestedUrl: String
             depth: Number
             fetchStatus: ok | noArticle | failed
-            ... or timedOut | notHtml
+            ... timedOut | notHtml
+            ... outOfScope | blockedByRobots
             statusCode: Number
             error: String
             title, titleSource: String
@@ -102,24 +138,50 @@ classDiagram
         class Investigation {
             <<investigation.js>>
             startUrl: String
-            maxDepth, maxPages: Number
+            maxDepth, maxPages, timeLimitMs: Number
             status: running | done | failed
             startedAt, finishedAt: String
+            pagesFetched, unfollowed, waitedMs: Number
+            stopReason: complete | pageCap | timeLimit
         }
     }
 
-    class consolePrinter["output/consolePrinter.js"] {
-        <<module>>
-        +printResult(result)
-        +printArticle(result)
-        +printError(url, message)
-        +printTotals(results)
+    namespace output {
+        class consolePrinter["consolePrinter.js"] {
+            <<module>>
+            +printResult(result)
+            +printArticle(result)
+            +printError(url, message)
+            +printTotals(results)
+            +printCrawlProgress(update)
+            +printCrawlWait(wait)
+            +printCrawl(crawlResult)
+        }
+        class jsonWriter["jsonWriter.js"] {
+            <<module>>
+            +crawlToJson(crawlResult) String
+            +writeCrawlJson(filePath, crawlResult)
+        }
     }
 
-    cli ..> processPage : each url
+    cli ..> processPage : each url (no --depth)
+    cli ..> crawler : --depth
+    cli ..> rateLimiter : one for the whole run
     cli ..> htmlCache : getCachedHtml (--cache)
     cli ..> httpClient : fetchHtml
     cli ..> consolePrinter
+    cli ..> jsonWriter : --json
+
+    crawler ..> processPage : each page
+    crawler ..> scope : when a link is found
+    crawler ..> robotsChecker : before each fetch
+    crawler ..> rateLimiter : wait before, record after
+    crawler ..> normalizeUrl : compare urls
+    crawler ..> Investigation : creates
+    crawler ..> Page : outOfScope, blockedByRobots
+    robotsChecker ..> robots
+    robotsChecker ..> httpClient : fetchText
+    robotsChecker ..> userAgent : BOT_NAME
 
     processPage ..> parseHtml
     processPage ..> metadata

@@ -1,6 +1,6 @@
 import { formatSummary } from '../extract/findSources.js'
 import { FETCH_STATUS, wasFetched } from '../models/page.js'
-import { STOP_REASON } from '../models/investigation.js'
+import { STOP_REASON, INVESTIGATION_STATUS } from '../models/investigation.js'
 
 const WIDTH = 100
 const DIVIDER = '='.repeat(WIDTH)
@@ -143,7 +143,10 @@ export function printCrawl ({ investigation, pages, links }) {
   lines.push(`Status:    ${investigation.status}, ${count(pages.length, 'page')} in ${seconds.toFixed(1)}s (${investigation.pagesFetched} fetched, ${waited}, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
 
   const notVisited = `${count(investigation.unfollowed, 'page')} found but not visited`
-  if (investigation.stopReason === STOP_REASON.PAGE_CAP) {
+  if (investigation.status === INVESTIGATION_STATUS.FAILED) {
+    // Nothing was crawled, so "every page was visited" would be untrue. The start page is always pages[0].
+    lines.push(`Stopped:   the start page couldn't be fetched (${pages[0].error})`)
+  } else if (investigation.stopReason === STOP_REASON.PAGE_CAP) {
     lines.push(`Stopped:   page cap reached, ${notVisited}`)
   } else if (investigation.stopReason === STOP_REASON.TIME_LIMIT) {
     lines.push(`Stopped:   time limit reached (${investigation.timeLimitMs / 1000} s), ${notVisited}`)

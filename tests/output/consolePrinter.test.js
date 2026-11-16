@@ -150,6 +150,17 @@ test('printCrawl reports a time limit stop', t => {
   assert.match(output, /Stopped: +time limit reached \(90 s\), 6 pages found but not visited/)
 })
 
+test('printCrawl says why a failed crawl stopped, instead of "every page was visited"', t => {
+  const startUrl = 'https://x.com/someone/status/1'
+  const started = createInvestigation({ startUrl, maxDepth: 2, maxPages: 25, timeLimitMs: 90_000, now: new Date('2026-11-11T12:00:00Z') })
+  const investigation = finishInvestigation(started, { status: 'failed', pagesFetched: 0, now: new Date('2026-11-11T12:00:00.1Z') })
+  const pages = [createPage({ url: startUrl, fetchStatus: FETCH_STATUS.OUT_OF_SCOPE, error: 'Out of scope: social media (x.com), not fetched' })]
+
+  const output = captureOutput(t, () => printCrawl({ investigation, pages, links: [] }))
+  assert.match(output, /Stopped: +the start page couldn't be fetched \(Out of scope: social media \(x\.com\), not fetched\)/)
+  assert.doesNotMatch(output, /every page within depth/)
+})
+
 test('printCrawl says "1 page", not "1 pages"', t => {
   const crawlResult = sampleCrawl({ stopReason: STOP_REASON.PAGE_CAP, unfollowed: 1, waitedMs: 0 })
   crawlResult.pages = crawlResult.pages.slice(0, 1)

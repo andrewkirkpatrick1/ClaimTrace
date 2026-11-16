@@ -106,8 +106,10 @@ test('samePage ignores the query string, trailing slash and www', () => {
   assert.equal(summary.skippedBy.samePage, 2)
 })
 
-test('excludedUrl covers share buttons, app links and topic, tag and author pages', () => {
+test('excludedUrl covers share buttons, app links, hidden emails and topic, tag and author pages', () => {
   const hrefs = [
+    // Cloudflare hides email addresses behind this link: "[email protected]"
+    'https://www.example.com/cdn-cgi/l/email-protection',
     'https://twitter.com/intent/tweet?text=hi',
     'https://x.com/intent/post?text=hi',
     'https://www.facebook.com/dialog/share?app_id=1',

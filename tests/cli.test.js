@@ -270,6 +270,8 @@ test('a crawl whose start page fails says so', async () => {
 
   assert.equal(code, 0)
   assert.match(stdout, /Status: +failed, 1 page in/)
+  assert.match(stdout, /Stopped: +the start page couldn't be fetched \(Response failed: 404 Not Found\)/)
+  assert.doesNotMatch(stdout, /every page within depth/)
 })
 
 test('bad --depth and --max-pages values exit 1 with a message', async () => {

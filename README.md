@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestone 3 of 10, in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and can now crawl those links two levels deep. Slow, broken and non-HTML links are handled, social media, PDFs and paper sites are kept in the results without being fetched, each site's robots.txt is followed, requests to the same site are spaced at least a second apart, a crawl stops starting new pages after 90 seconds, and a crawl can be saved as JSON. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–3 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch) and saving the result as JSON. Storage, the API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -34,6 +34,14 @@ Links:     Kept 8 of 9 links (skipped 1: 1 duplicate)
      "Family said the woman died as she was lying next to the father at the location, NBC South
      Florida reported."
 ```
+
+With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article links to, then every source *those* pages link to, and reports all of them with how they connect. While crawling it:
+
+- keeps every page it found, including ones that failed, timed out or weren't web pages, so gaps in the trail stay visible
+- doesn't fetch social media, PDFs or paper sites, but keeps them as pages with the link to them ([Scope](#scope))
+- follows each site's robots.txt ([robots.txt](#robotstxt)) and waits at least a second between requests to the same site ([Rate limiting](#rate-limiting))
+- stops at 25 pages or 90 seconds, and says how many pages it found but didn't visit ([Speed](#speed))
+- can save the whole result as JSON with `--json` ([JSON output](#json-output))
 
 ## Getting started
 
@@ -104,7 +112,24 @@ flowchart LR
 
 `processPage` turns one url into a **Page** (with a `fetchStatus`, see [When a page can't be used](#when-a-page-cant-be-used)) and its **Links**. It only returns data and never throws, so the crawler and later the API can share it.
 
-Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
+A crawl (`src/crawl/crawler.js`) runs `processPage` on one page at a time, taking urls from a queue:
+
+```mermaid
+flowchart LR
+    Q[queue<br/>start url, depth 0] --> R{robots.txt<br/>allows it?}
+    R -- no --> B[blockedByRobots page]
+    R -- yes --> W[wait for the site's turn<br/>rateLimiter] --> P[processPage]
+    P --> L[links found]
+    L --> S{in scope?}
+    S -- no --> O[outOfScope page]
+    S -- "yes, new url" --> Q
+    P --> D["Investigation + Pages + Links"]
+    B --> D
+    O --> D
+    D --> C[consolePrinter / jsonWriter]
+```
+
+Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) · [crawling from one article](docs/diagrams/crawl-sequence-diagram.svg) (Mermaid sources are next to them in `docs/diagrams/`).
 
 **Finding the article body** (`src/extract/findBody.js`)
 
@@ -123,7 +148,7 @@ Only links inside paragraphs (`p a[href]`) within the body container are conside
 | `excludedArea` | inside a nav, footer, share bar or related-stories box |
 | `notWebPage` | `mailto:`, `javascript:`, `tel:` |
 | `samePage` | a link back to the article itself |
-| `excludedUrl` | share buttons, app downloads, `/category/`, `/tag/`, `/author/` pages |
+| `excludedUrl` | share buttons, app downloads, email addresses hidden by Cloudflare, `/category/`, `/tag/`, `/author/` pages |
 | `duplicate` | a URL already kept earlier in the article |
 
 The context sentence is the sentence in the link's paragraph that contains the link text, without breaking on abbreviations like "Sept." or "Rep.".
@@ -372,10 +397,10 @@ A link means "links to", nothing more. Links point at pages by url because a url
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.2.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+User-Agent: ClaimTraceBot/0.3.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
-The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. This is the name robots.txt rules will be matched against in Milestone 3. The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
+The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. It's also the name robots.txt rules are matched against (see [robots.txt](#robotstxt)). The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
 
 ## Project layout
 
@@ -420,7 +445,7 @@ examples/articles.txt      sample articles
 ## Known limitations
 
 - **A link is not an endorsement.** A page may link to something in order to dispute it. ClaimTrace only records that one page links to another.
-- **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read.
+- **Pages that need JavaScript** to show their content aren't supported, since only the downloaded HTML is read. ABC News's live blogs, for example, have no links in their HTML, so a crawl from one finds nothing to follow.
 - **Some sites block crawlers.** ClaimTrace identifies itself honestly (see [Crawler identity](#crawler-identity)), so sites that only allow browsers return an error. Those pages are reported as failed rather than skipped silently.
 - **Not every source link is caught,** and a few non-source links get through. For example, a pinned post outside a live blog's main list of posts is missed, and author bio links ("follow on Twitter") are sometimes kept.
 - **The time limit isn't exact.** It's only checked between pages. A page started just before 90 s still downloads its site's robots.txt, waits for its turn and fetches, and each of those has its own limit of up to 10 s, so in the worst case a crawl ends about 30 s late.
@@ -432,7 +457,8 @@ examples/articles.txt      sample articles
   - Each redirect hop isn't checked before it's requested, only the final page after it's fetched (then nothing from it is used).
   - Percent-encoded characters aren't normalized before matching, so `/caf%C3%A9` and a pattern written `/café` don't match.
   - robots.txt is read once per crawl rather than refreshed every 24 hours, which only matters for crawls much longer than v1's.
-  - Some sites (WSJ, for example) disallow every crawler they don't list by name, so all their pages come out `blockedByRobots`.
+  - Some sites (WSJ and Reuters, for example) disallow every crawler they don't list by name, so all their pages come out `blockedByRobots`, including when they're the start page.
+- **Topic and section pages are followed like articles** when an article links to them (a site's "Faith & Values" page, a homepage). Their dates can be misleading: one topic page gave today's date in its `dc.date` tag. The date's source is always shown, but nothing checks whether a page is really an article.
 - **The out-of-scope list is short and fixed.** Other social sites (LinkedIn, Threads, Bluesky...) and paper sites other than doi.org and arXiv are still fetched like any other page.
 
 ## Roadmap
@@ -443,7 +469,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 |---|---|---|
 | 1 | Fetch and read one page: title, date and links | ✅ Done |
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
-| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | In progress (crawl, depth, page cap, timeouts, scope, robots.txt, rate limiting, time limit and JSON output done; wrap-up left) |
+| 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
 | 4 | Save results to a database | Planned |
 | 5 | API: start an investigation, get its graph as JSON | Planned |
 | 6 | Draw an interactive graph from sample data | Planned |

@@ -8,10 +8,11 @@ const EXCLUDED_AREAS = [
   '[class*="share"]', '[class*="related"]', '[class*="newsletter"]', '[class*="promo"]'
 ].join(', ')
 
-// Pieces of a url that mean it's a share button, app download or topic page, not a source
+// Pieces of a url that mean it's a share button, app download, hidden email or topic page, not a source
 const EXCLUDED_URL_PATTERNS = [
   'sharer', 'intent/post', 'intent/tweet', 'dialog/share', 'shareArticle', // share buttons
   'onelink.me',                                                           // "get the app" links
+  '/cdn-cgi/l/email-protection',                                          // email address hidden by Cloudflare
   '/category/', '/tag/', '/tags/', '/topic/', '/author/'                  // topic and author pages
 ]
 
@@ -83,7 +84,7 @@ skippedBy reasons:
   excludedArea - inside a menu, footer, share bar, related box, etc.
   notWebPage   - mailto:, javascript:, tel: or a broken href
   samePage     - links back to the article itself
-  excludedUrl  - share button, app download, topic or author page
+  excludedUrl  - share button, app download, hidden email, topic or author page
   duplicate    - url was already kept earlier in the article
 *************************************************************/
 function createSummary () {

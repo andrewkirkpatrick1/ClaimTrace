@@ -200,7 +200,10 @@ export function describeFetchError (error) {
   const code = cause.code
   if (!code) return `Fetch failed: ${cause.message}`
 
-  return `Fetch failed: ${NETWORK_ERRORS[code] ?? cause.message} (${code})`
+  // openssl's own messages are unreadable ("802151F2...:error:0A00010B:SSL routines:..."),
+  // so every ERR_SSL_ code gets one plain description; the code says which problem it was
+  const description = NETWORK_ERRORS[code] ?? (code.startsWith('ERR_SSL_') ? 'secure connection (https) failed' : cause.message)
+  return `Fetch failed: ${description} (${code})`
 }
 
 // null contentTypes reads anything. A response with no content type is

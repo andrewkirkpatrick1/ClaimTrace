@@ -1,0 +1,59 @@
+---
+title: ClaimTrace - crawling from one article
+---
+sequenceDiagram
+    autonumber
+
+    actor Dev as You (terminal)
+    participant CLI as cli.js
+    participant Crawl as crawler.js
+    participant Scope as scope.js
+    participant Robots as robotsChecker
+    participant Rate as rateLimiter
+    participant PP as processPage
+    participant Out as consolePrinter / jsonWriter
+
+    Dev->>CLI: npm run crawl -- [--max-pages n] [--json file] <url>
+    CLI->>Crawl: crawl(url, { maxDepth, maxPages, getHtml, rateLimiter, onPage, onWait })
+    Crawl->>Scope: shouldFollow(start url)
+    Note over Crawl: queue = [{ start url, depth 0 }]
+
+    loop while the queue has urls, fetched < maxPages, and under 90 s
+        Crawl->>Crawl: take the url at the front of the queue
+        Note over Crawl: already reached through a redirect? skip it
+
+        Crawl->>Robots: check(url)
+        Note over Robots: robots.txt downloaded once per site,<br/>then remembered for the whole crawl
+        alt disallowed, or robots.txt can't be read
+            Robots-->>Crawl: { allowed: false, reason }
+            Crawl-->>CLI: onPage: blockedByRobots page (not requested, no cap used)
+        else allowed
+            Robots-->>Crawl: { allowed: true, crawlDelay }
+            Crawl->>Rate: wait(url, { crawlDelay })
+            Note over Rate: until 1 s (or the Crawl-delay) after the<br/>last request to this host finished.<br/>The whole crawl pauses meanwhile.
+            Rate-->>CLI: onWait (printed if 2 s or more)
+            Crawl->>PP: processPage(url, { getHtml, depth })
+            PP-->>Crawl: { page, links, fromCache }
+            Crawl->>Rate: record(url) and record(final url), unless from the cache
+            Note over Crawl: checkFinalUrl: a redirect into social media or a<br/>disallowed page replaces the page and drops its links
+            Crawl-->>CLI: onPage: page (progress line on stderr)
+
+            opt depth < maxDepth
+                loop each link found on the page
+                    Crawl->>Scope: shouldFollow(link target), if not seen before
+                    alt out of scope (social media, pdf, paper site)
+                        Scope-->>Crawl: { follow: false, reason }
+                        Crawl-->>CLI: onPage: outOfScope page (not requested)
+                    else in scope
+                        Scope-->>Crawl: { follow: true }
+                        Note over Crawl: add { target, depth + 1 } to the back of the queue
+                    end
+                end
+            end
+        end
+    end
+
+    Note over Crawl: urls still queued = unfollowed (page cap or time limit).<br/>Links only connect pages that are in the result.
+    Crawl-->>CLI: { investigation, pages, links }
+    CLI->>Out: printCrawl(result), then writeCrawlJson(file, result) if --json
+    Out-->>Dev: report on stdout (+ the JSON file)

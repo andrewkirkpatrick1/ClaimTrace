@@ -168,6 +168,8 @@ test('describeFetchError explains common network errors', () => {
   assert.equal(describeFetchError(networkError('ENOTFOUND')), 'Fetch failed: site not found (ENOTFOUND)')
   assert.equal(describeFetchError(networkError('ECONNRESET')), 'Fetch failed: connection reset by the site (ECONNRESET)')
   assert.equal(describeFetchError(networkError('CERT_HAS_EXPIRED')), 'Fetch failed: security certificate expired (CERT_HAS_EXPIRED)')
+  // any ERR_SSL_ code: openssl's own message is unreadable ("802151F2...:error:0A00010B:SSL routines:...")
+  assert.equal(describeFetchError(networkError('ERR_SSL_WRONG_VERSION_NUMBER')), 'Fetch failed: secure connection (https) failed (ERR_SSL_WRONG_VERSION_NUMBER)')
   // a code with no friendly message keeps the low-level message and the code
   assert.equal(describeFetchError(networkError('EWHATEVER')), 'Fetch failed: low-level message (EWHATEVER)')
   // a cause with no code (e.g. too many redirects) keeps its message
