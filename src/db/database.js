@@ -27,6 +27,25 @@ const SCHEMA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sch
 // Opens a database that only exists in memory, gone when it's closed (for tests)
 export const IN_MEMORY = ':memory:'
 
+// data/claimtrace.db in the project root, no matter where node is run from (git-ignored)
+export const DEFAULT_DATABASE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data', 'claimtrace.db')
+
+/*************************************************************
+databasePath(env)
+Functionality: Where the database file is: the CLAIMTRACE_DB
+  environment variable if it's set (the tests point it at a
+  temporary folder), otherwise DEFAULT_DATABASE_PATH. Every entry
+  point (the CLI now, the server in Milestone 5) asks this, so they
+  all use the same file.
+
+IN:  env - environment variables (default process.env)
+OUT: path of the database file
+*************************************************************/
+export function databasePath (env = process.env) {
+  // || rather than ??, so CLAIMTRACE_DB set to an empty string also means "the default"
+  return env.CLAIMTRACE_DB || DEFAULT_DATABASE_PATH
+}
+
 /*************************************************************
 openDatabase(filePath, { schemaFile })
 Functionality: Opens the database file, creating it (and its folder)
@@ -65,7 +84,7 @@ export async function openDatabase (filePath, { schemaFile = SCHEMA_FILE } = {})
     if (version === 0) {
       createTables(db, schema)
     } else if (version !== SCHEMA_VERSION) {
-      throw new Error(`The database ${filePath} uses schema version ${version}, ` +
+      throw new Error(`This database uses schema version ${version}, ` +
         `but this version of ClaimTrace expects version ${SCHEMA_VERSION}. Use a different database file.`)
     }
   } catch (error) {

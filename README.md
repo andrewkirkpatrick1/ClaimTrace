@@ -65,6 +65,12 @@ npm start -- --depth 1 --max-pages 10 https://www.example.com/news/some-article
 
 # Crawl and also save the result as JSON (one url; replaces the file if it's there)
 npm run crawl -- --json crawl.json 'https://www.example.com/news/some-article'
+
+# Crawl and save it in the database, then list and show saved investigations
+npm run crawl -- --save 'https://www.example.com/news/some-article'
+npm start -- --list
+npm start -- --show 1
+npm start -- --show 1 --json crawl-1.json
 ```
 
 > Crawls wait at least 1 second between requests to the same site (see [Rate limiting](#rate-limiting)), so a crawl of many pages on one site takes a little while. Use `--cache` when re-running: pages from the cache aren't requested, so they don't wait.
@@ -92,9 +98,9 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 - **Extraction** (`tests/extract/`) runs against small hand-written pages in `tests/fixtures/`, modeled on real ones: a regular article with every kind of link that should be skipped, a live blog, a page with no schema, and a page with no article. Real news pages aren't stored in the repo.
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
 - **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
-- **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls and `--json`.
+- **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls, `--json`, and saving and showing investigations (a crawl saved in one run is shown by the next).
 
-The cache tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR`), so your own `.cache/` is never changed.
+The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
 ## How it works
 
@@ -395,7 +401,16 @@ A link means "links to", nothing more. Links point at pages by url because a url
 
 ### Database
 
-Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables, opening the database, and saving and reading back crawls are done; the CLI options come next.
+Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** crawls can be saved from the command line and read back after a restart (below). Importing JSON files and the wrap-up are still to come.
+
+**From the command line:**
+
+- `--save` (with `--depth`) saves each crawl after printing its report, and says its id: `Saved:     investigation 3 (show it again with --show 3)`. It works with several urls (one investigation each) and alongside `--json`. The database is opened before crawling starts, so a database that can't be used stops the command before anything is fetched. If saving fails, the report is already on screen; the command explains why and exits with 1.
+- `--list` lists the saved investigations, newest first: id, start time (UTC, as stored), status, depth, number of pages, and the start page's title with its url underneath.
+- `--show <id>` prints the saved investigation's report again, exactly as the crawl printed it, without fetching anything. With `--json <file>` it also writes the investigation to a file: the same as the crawl's `--json` file, plus the investigation's `id`.
+- `--list` and `--show` don't fetch anything, so they can't be combined with urls, `--file`, `--depth`, `--max-pages`, `--cache` or `--save`.
+- The database file is `data/claimtrace.db` in the project folder (git-ignored), wherever the command is run from. Set `CLAIMTRACE_DB` to use another file; the tests do, so they never touch yours. The file is only created when `--save`, `--list` or `--show` is used.
+- Node prints a warning that `node:sqlite` is experimental; the npm scripts turn it off (`--disable-warning=ExperimentalWarning`). Running `node src/cli.js` directly shows it once, harmlessly.
 
 **Why SQLite.** SQLite keeps the whole database in one file, which ClaimTrace reads and writes directly: there's no database server to install or run, and Node includes it (`node:sqlite`, Node 22.13+), so it adds no dependency. Once ClaimTrace is a website, visitors reach the data through its server, which opens the file on its own disk, so one server and one file serve everyone. A setup with several servers, or a host with no disk that lasts, would need a database server such as Postgres instead. All database code stays in `src/db/` and its functions are async (although SQLite doesn't need it), so that change would stay there.
 
@@ -445,7 +460,7 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 
 ```
 src/
-├── cli.js                 entry point: reads urls, runs each through processPage, prints results
+├── cli.js                 entry point: reads articles, crawls (--depth), saves (--save), lists and shows saved investigations
 ├── crawl/
 │   ├── crawler.js         breadth-first crawl: depth, page cap, time limit, redirects, links between pages
 │   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)

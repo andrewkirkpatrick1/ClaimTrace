@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { printArticle, printError, printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait } from '../../src/output/consolePrinter.js'
+import { printArticle, printError, printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait, printInvestigationList } from '../../src/output/consolePrinter.js'
 import { createInvestigation, finishInvestigation, STOP_REASON } from '../../src/models/investigation.js'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
@@ -257,3 +257,25 @@ test('printCrawl leaves out the skipped line when nothing was out of scope', t =
   assert.doesNotMatch(output, /Skipped:/)
 })
 
+
+test('printInvestigationList shows a row per investigation with its start url underneath', t => {
+  const output = captureOutput(t, () => printInvestigationList([
+    { id: 12, startUrl: 'https://www.example.com/news/bridge-vote', title: 'City council approves new bridge', status: 'done', startedAt: '2026-11-16T18:57:25.993Z', maxDepth: 2, pageCount: 18 },
+    { id: 3, startUrl: 'https://news.example/missing', title: null, status: 'failed', startedAt: '2026-11-02T09:05:00.000Z', maxDepth: 1, pageCount: 1 }
+  ]))
+
+  assert.equal(output, [
+    '  ID  Started (UTC)     Status   Depth  Pages  Title',
+    '  12  2026-11-16 18:57  done         2     18  City council approves new bridge',
+    '                                               https://www.example.com/news/bridge-vote',
+    '   3  2026-11-02 09:05  failed       1      1  (no title)',
+    '                                               https://news.example/missing',
+    '',
+    '2 saved investigations. Show one again with: npm start -- --show <id>'
+  ].join('\n'))
+})
+
+test('printInvestigationList says how to save a crawl when there are none', t => {
+  const output = captureOutput(t, () => printInvestigationList([]))
+  assert.equal(output, 'No saved investigations yet. Save a crawl with: npm run crawl -- --save <url>')
+})

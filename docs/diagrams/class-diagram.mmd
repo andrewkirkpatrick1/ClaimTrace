@@ -10,6 +10,9 @@ classDiagram
         -readUrlFile(filePath) String[]
         -readMinDelay() Number
         -saveJson(filePath, result)
+        -runArticles() / runCrawls()
+        -listSaved() / showSaved()
+        -saveToDatabase(db, result)
     }
 
     class processPage["pipeline/processPage.js"] {
@@ -146,6 +149,23 @@ classDiagram
         }
     }
 
+    namespace db {
+        class database["database.js"] {
+            <<module>>
+            +SCHEMA_VERSION: 1
+            +databasePath(env) String
+            +openDatabase(filePath) Promise~Database~
+            +closeDatabase(db)
+            +inTransaction(db, work)
+        }
+        class investigationStore["investigationStore.js"] {
+            <<module>>
+            +saveCrawl(db, crawlResult) Promise~id~
+            +loadCrawl(db, id) Promise~CrawlResult | null~
+            +listInvestigations(db) Promise~Summary[]~
+        }
+    }
+
     namespace output {
         class consolePrinter["consolePrinter.js"] {
             <<module>>
@@ -156,6 +176,7 @@ classDiagram
             +printCrawlProgress(update)
             +printCrawlWait(wait)
             +printCrawl(crawlResult)
+            +printInvestigationList(summaries)
         }
         class jsonWriter["jsonWriter.js"] {
             <<module>>
@@ -171,6 +192,13 @@ classDiagram
     cli ..> httpClient : fetchHtml
     cli ..> consolePrinter
     cli ..> jsonWriter : --json
+    cli ..> database : --save, --list, --show
+    cli ..> investigationStore : --save, --list, --show
+
+    investigationStore ..> database : inTransaction
+    investigationStore ..> Investigation : saves and loads
+    investigationStore ..> Page : saves and loads
+    investigationStore ..> Link : saves and loads
 
     crawler ..> processPage : each page
     crawler ..> scope : when a link is found

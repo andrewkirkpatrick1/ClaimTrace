@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DatabaseSync } from 'node:sqlite'
 import { startServer, readFixture, articleHtml } from './helpers.js'
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js')
@@ -26,13 +27,15 @@ after(async () => {
 })
 
 // Runs `node src/cli.js ...args` and resolves with { code, stdout, stderr }.
-// The cache always points at a temporary folder so tests never touch .cache/.
+// The cache and the database always point at a temporary folder, so tests never
+// touch .cache/ or data/ (tests about saving pass their own CLAIMTRACE_DB).
+// node:sqlite's experimental warning is turned off, as in the npm scripts.
 // Every page comes from one local server, so the 1 s wait between requests
 // to the same host is turned off (CLAIMTRACE_MIN_DELAY_MS=0) unless env says otherwise.
 function runCli (args, env = {}) {
   return new Promise(resolve => {
-    const child = spawn(process.execPath, [CLI, ...args], {
-      env: { ...process.env, CLAIMTRACE_CACHE_DIR: path.join(tempDir, 'cache'), CLAIMTRACE_MIN_DELAY_MS: '0', ...env }
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], {
+      env: { ...process.env, CLAIMTRACE_CACHE_DIR: path.join(tempDir, 'cache'), CLAIMTRACE_DB: path.join(tempDir, 'default.db'), CLAIMTRACE_MIN_DELAY_MS: '0', ...env }
     })
     let stdout = ''
     let stderr = ''
@@ -288,3 +291,145 @@ test('--max-pages without --depth exits 1', async () => {
   assert.match(stderr, /--max-pages only applies to crawls/)
 })
 
+
+/*************************************************************
+Saved investigations (--save, --list, --show)
+Each test uses its own database file in the temporary folder.
+*************************************************************/
+function databaseEnv (name) {
+  return { CLAIMTRACE_DB: path.join(tempDir, `${name}.db`) }
+}
+
+test('--save saves the crawl, and --show prints the same report in a later run', async () => {
+  const env = databaseEnv('save-and-show')
+  const site = await startCrawlSite()
+  const crawled = await runCli(['--depth', '1', '--save', site.url('/crawl/start')], env)
+  await site.close() // the site is gone: --show can't be fetching anything
+
+  assert.equal(crawled.code, 0)
+  assert.match(crawled.stdout, /Saved: +investigation 1 \(show it again with --show 1\)/)
+
+  const shown = await runCli(['--show', '1'], env)
+  assert.equal(shown.code, 0)
+  assert.match(shown.stdout, /^Saved investigation 1, crawled \d{4}-\d\d-\d\d \d\d:\d\d UTC\n/)
+  const report = crawled.stdout.slice(0, crawled.stdout.indexOf('Saved:'))
+  assert.equal(shown.stdout.slice(shown.stdout.indexOf('====')), report)
+})
+
+test('--list says how to save when nothing is saved, then lists each saved crawl, newest first', async () => {
+  const env = databaseEnv('list')
+  const empty = await runCli(['--list'], env)
+  assert.equal(empty.code, 0)
+  assert.match(empty.stdout, /No saved investigations yet\. Save a crawl with: npm run crawl -- --save <url>/)
+
+  // --save with two urls saves two investigations
+  const site = await startCrawlSite()
+  const saved = await runCli(['--depth', '1', '--save', site.url('/crawl/start'), site.url('/crawl/missing')], env)
+  await site.close()
+  assert.equal(saved.code, 0)
+  assert.match(saved.stdout, /Saved: +investigation 1 [\s\S]*Saved: +investigation 2 /)
+
+  const { code, stdout } = await runCli(['--list'], env)
+  assert.equal(code, 0)
+  assert.match(stdout, /^ +ID +Started \(UTC\) +Status +Depth +Pages +Title$/m)
+  assert.match(stdout, new RegExp([
+    String.raw`^ +2  \d{4}-\d\d-\d\d \d\d:\d\d  failed +1 +1  \(no title\)`,
+    String.raw` +http://127\.0\.0\.1:\d+/crawl/missing`,
+    String.raw` +1  \d{4}-\d\d-\d\d \d\d:\d\d  done +1 +4  Start`,
+    String.raw` +http://127\.0\.0\.1:\d+/crawl/start$`
+  ].join('\n'), 'm'))
+  assert.match(stdout, /2 saved investigations\. Show one again with: npm start -- --show <id>/)
+})
+
+test('--show with --json writes the saved crawl: the crawl\'s --json file plus the investigation id', async () => {
+  const env = databaseEnv('show-json')
+  const original = path.join(tempDir, 'original.json')
+  const exported = path.join(tempDir, 'exported.json')
+  const site = await startCrawlSite()
+  await runCli(['--depth', '1', '--save', '--json', original, site.url('/crawl/start')], env)
+  await site.close()
+
+  const { code, stdout } = await runCli(['--show', '1', '--json', exported], env)
+  assert.equal(code, 0)
+  assert.match(stdout, new RegExp(`Saved: +${exported}`))
+
+  const crawlFile = JSON.parse(fs.readFileSync(original, 'utf-8'))
+  assert.deepEqual(JSON.parse(fs.readFileSync(exported, 'utf-8')), { ...crawlFile, investigation: { id: 1, ...crawlFile.investigation } })
+})
+
+test('--show with an id that isn\'t saved, or isn\'t a number, exits 1 with a message', async () => {
+  const env = databaseEnv('show-bad-id')
+
+  const unknown = await runCli(['--show', '7'], env)
+  assert.equal(unknown.code, 1)
+  assert.match(unknown.stderr, /No saved investigation with id 7 \(see --list\)/)
+
+  for (const id of ['abc', '0', '-1']) {
+    const { code, stderr } = await runCli([`--show=${id}`], env)
+    assert.equal(code, 1, id)
+    assert.match(stderr, new RegExp(`--show must be a whole number 1 or more, got "${id}"`), id)
+  }
+})
+
+test('a database that can\'t be opened stops a --save crawl before anything is fetched', async () => {
+  const env = databaseEnv('other-version')
+  const other = new DatabaseSync(env.CLAIMTRACE_DB)
+  other.exec('PRAGMA user_version = 2') // as if made by a later ClaimTrace
+  other.close()
+
+  const site = await startCrawlSite()
+  const { code, stdout, stderr } = await runCli(['--depth', '1', '--save', site.url('/crawl/start')], env)
+  await site.close()
+
+  assert.equal(code, 1)
+  assert.match(stderr, /Could not open the database \(.*other-version\.db\): This database uses schema version 2/)
+  assert.equal(stdout, '')
+  assert.deepEqual(site.requests, [])
+
+  const list = await runCli(['--list'], env)
+  assert.equal(list.code, 1)
+  assert.match(list.stderr, /Could not open the database/)
+})
+
+test('if saving fails, the report is still printed, then the command exits 1', async () => {
+  const env = databaseEnv('read-only')
+  await runCli(['--list'], env) // creates the database
+  fs.chmodSync(env.CLAIMTRACE_DB, 0o444) // then nothing can be written to it
+
+  const site = await startCrawlSite()
+  const { code, stdout, stderr } = await runCli(['--depth', '1', '--save', site.url('/crawl/start')], env)
+  await site.close()
+  fs.chmodSync(env.CLAIMTRACE_DB, 0o644)
+
+  assert.equal(code, 1)
+  assert.match(stdout, /Status: +done, 4 pages/)
+  assert.match(stderr, /Could not save the crawl to the database: attempt to write a readonly database/)
+})
+
+test('options that don\'t go together exit 1 with a message', async () => {
+  const cases = [
+    [['--list', 'https://a.example/'], /--list doesn't take urls \(got https:\/\/a\.example\/\)/],
+    [['--list', '--show', '1'], /--list and --show can't be used together/],
+    [['--list', '--json', 'list.json'], /--json can't be used with --list/],
+    [['--list', '--cache'], /--cache can't be used with --list/],
+    [['--show', '1', '--depth', '1'], /--depth can't be used with --show/],
+    [['--show', '1', '--save'], /--save can't be used with --show/],
+    [['--show', '1', '--file', 'urls.txt'], /--file can't be used with --show/],
+    [['--save', 'https://a.example/'], /--save only applies to crawls, add --depth <n>/]
+  ]
+  for (const [args, message] of cases) {
+    const { code, stderr } = await runCli(args, databaseEnv('conflicts'))
+    assert.equal(code, 1, args.join(' '))
+    assert.match(stderr, message, args.join(' '))
+  }
+})
+
+test('a crawl without --save doesn\'t create the database', async () => {
+  const dbPath = path.join(tempDir, 'never-created', 'claimtrace.db')
+  const site = await startCrawlSite()
+  const { code } = await runCli(['--depth', '1', site.url('/crawl/start')], { CLAIMTRACE_DB: dbPath })
+  await site.close()
+
+  assert.equal(code, 0)
+  assert.ok(!fs.existsSync(path.dirname(dbPath)))
+})

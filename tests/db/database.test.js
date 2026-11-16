@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openDatabase, closeDatabase, inTransaction, SCHEMA_VERSION, IN_MEMORY } from '../../src/db/database.js'
+import { openDatabase, closeDatabase, inTransaction, databasePath, DEFAULT_DATABASE_PATH, SCHEMA_VERSION, IN_MEMORY } from '../../src/db/database.js'
+import { fileURLToPath } from 'node:url'
 
 // These tests write rows with plain SQL, to check the tables' rules on their
 // own. Saving whole crawls (saveCrawl) is tested in its own file.
@@ -234,4 +235,13 @@ test('inTransaction refuses async work and keeps nothing', async () => {
 
   assert.equal(countRows(db, 'investigations'), 0)
   await closeDatabase(db)
+})
+
+test('databasePath is CLAIMTRACE_DB when it\'s set, otherwise data/claimtrace.db in the project', () => {
+  const projectRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+  assert.equal(DEFAULT_DATABASE_PATH, path.join(projectRoot, 'data', 'claimtrace.db'))
+
+  assert.equal(databasePath({ CLAIMTRACE_DB: '/tmp/somewhere/test.db' }), '/tmp/somewhere/test.db')
+  assert.equal(databasePath({}), DEFAULT_DATABASE_PATH)
+  assert.equal(databasePath({ CLAIMTRACE_DB: '' }), DEFAULT_DATABASE_PATH)
 })

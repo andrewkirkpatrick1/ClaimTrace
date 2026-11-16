@@ -175,6 +175,39 @@ export function printCrawl ({ investigation, pages, links }) {
   console.log(lines.join('\n'))
 }
 
+/*************************************************************
+printInvestigationList(summaries)
+Functionality: Prints the saved investigations as a table, one row
+  each with the start url underneath, or how to save one when there
+  are none. Times are shown in UTC, as they're stored.
+
+IN: summaries from listInvestigations: [{ id, startUrl, title, status,
+    startedAt, maxDepth, pageCount }], newest first
+*************************************************************/
+export function printInvestigationList (summaries) {
+  if (summaries.length === 0) {
+    console.log('No saved investigations yet. Save a crawl with: npm run crawl -- --save <url>')
+    return
+  }
+
+  const idWidth = Math.max('ID'.length, ...summaries.map(summary => String(summary.id).length))
+  const row = (id, started, status, depth, pages, title) =>
+    `  ${id.padStart(idWidth)}  ${started.padEnd(16)}  ${status.padEnd(7)}  ${depth.padStart(5)}  ${pages.padStart(5)}  ${title}`
+  // The start url goes under the title, so it lines up with it
+  const titleColumn = row('', '', '', '', '', '').length
+
+  const lines = [row('ID', 'Started (UTC)', 'Status', 'Depth', 'Pages', 'Title')]
+  for (const summary of summaries) {
+    const started = summary.startedAt.slice(0, 16).replace('T', ' ') // 2026-11-16T18:57:25.993Z -> 2026-11-16 18:57
+    lines.push(
+      row(String(summary.id), started, summary.status, String(summary.maxDepth), String(summary.pageCount), summary.title ?? '(no title)'),
+      ' '.repeat(titleColumn) + summary.startUrl
+    )
+  }
+  lines.push('', `${count(summaries.length, 'saved investigation')}. Show one again with: npm start -- --show <id>`)
+  console.log(lines.join('\n'))
+}
+
 // "1 page", "3 pages"
 function count (number, noun) {
   return `${number} ${noun}${number === 1 ? '' : 's'}`

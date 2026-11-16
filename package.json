@@ -6,9 +6,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node src/cli.js",
-    "crawl": "node src/cli.js --depth 2",
-    "demo": "node src/cli.js --cache --file examples/articles.txt",
+    "start": "node --disable-warning=ExperimentalWarning src/cli.js",
+    "crawl": "node --disable-warning=ExperimentalWarning src/cli.js --depth 2",
+    "demo": "node --disable-warning=ExperimentalWarning src/cli.js --cache --file examples/articles.txt",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage",
     "cache:clear": "node -e \"require('fs').rmSync('.cache', { recursive: true, force: true })\""
