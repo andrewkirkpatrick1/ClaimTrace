@@ -395,7 +395,7 @@ A link means "links to", nothing more. Links point at pages by url because a url
 
 ### Database
 
-Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables, opening the database and saving a crawl are done; reading crawls back and the CLI options come next.
+Investigations will be saved in a SQLite database (`src/db/`). **Milestone 4 is in progress:** the tables, opening the database, and saving and reading back crawls are done; the CLI options come next.
 
 **Why SQLite.** SQLite keeps the whole database in one file, which ClaimTrace reads and writes directly: there's no database server to install or run, and Node includes it (`node:sqlite`, Node 22.13+), so it adds no dependency. Once ClaimTrace is a website, visitors reach the data through its server, which opens the file on its own disk, so one server and one file serve everyone. A setup with several servers, or a host with no disk that lasts, would need a database server such as Postgres instead. All database code stays in `src/db/` and its functions are async (although SQLite doesn't need it), so that change would stay there.
 
@@ -417,6 +417,12 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 - Each row needs an id from the row before it. SQLite picks a page's id when it's inserted, so while the pages go in, a lookup from url to new page id is filled, and each link's source and target urls are turned into page ids with it. The lookup only holds this crawl's pages, so a link can't end up pointing at another investigation's page.
 - It's one transaction: if anything fails part way (a link to a url that isn't one of the pages, a value a table refuses), everything already written for that crawl is undone, so the database never holds half a crawl.
 - The SQL uses named parameters (`:startUrl`) filled from the page and investigation objects. A field the database has no column for is refused ("Unknown named parameter"), so a new field added to a model can't be silently dropped.
+
+**Reading it back** (`loadCrawl` and `listInvestigations` in the same file):
+
+- `loadCrawl(db, id)` returns the crawl in exactly the shape `crawl()` returns, plus the investigation's `id`, or `null` if there's no such investigation. `AS` renames each column back to its field (`start_url AS startUrl`), and the columns come out in the models' field order, so a crawl read back writes out as the same JSON as `--json`. Links are read with `pages` joined in twice, once for each end, to turn the two page ids back into urls. The reads share one transaction, so they all see the database at the same moment.
+- `listInvestigations(db)` sums up every investigation, newest first: id, start url, the start page's title, status, start time, depth and number of pages. The page count comes from a `LEFT JOIN` with `GROUP BY` (`LEFT` so an investigation with no pages still appears, with 0), and the title from a subquery that picks the start page.
+- A test saves a crawl to a database file, closes it, opens it again and reads the crawl back: it has to match the original field for field.
 
 **Opening the database** (`openDatabase` in `src/db/database.js`):
 
@@ -467,7 +473,7 @@ src/
 ├── db/
 │   ├── database.js        opens the SQLite database: creates it, turns on foreign keys, checks the schema version
 │   ├── schema.sql         the tables: investigations, pages, links
-│   └── investigationStore.js  saves a crawl result to the tables (saveCrawl)
+│   └── investigationStore.js  saves crawl results and reads them back (saveCrawl, loadCrawl, listInvestigations)
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url

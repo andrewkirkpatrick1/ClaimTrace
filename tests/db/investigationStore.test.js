@@ -1,12 +1,36 @@
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { openDatabase, closeDatabase, IN_MEMORY } from '../../src/db/database.js'
-import { saveCrawl } from '../../src/db/investigationStore.js'
+import { saveCrawl, loadCrawl, listInvestigations } from '../../src/db/investigationStore.js'
 import { crawl } from '../../src/crawl/crawler.js'
 import { createFetchResult } from '../../src/fetch/httpClient.js'
+import { crawlToJson } from '../../src/output/jsonWriter.js'
 import { sampleCrawl, allowAllRobots, noWaiting } from '../helpers.js'
 
-// Until loadCrawl exists (step 3), these tests read the saved rows with plain SQL.
+// The saveCrawl tests read the saved rows with plain SQL, to check what's in
+// each column. The loadCrawl tests check that the same crawl comes back out.
+
+const tempDirs = []
+after(() => tempDirs.forEach(dir => fs.rmSync(dir, { recursive: true, force: true })))
+
+// A crawl whose start page answers 404: the investigation fails with one page and no links
+async function failedCrawl () {
+  const getHtml = async url => {
+    const fetchResult = createFetchResult(url)
+    fetchResult.statusCode = 404
+    fetchResult.error = 'Response failed: 404 Not Found'
+    return fetchResult
+  }
+  return crawl('https://a.example/missing', { getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
+}
+
+// The loaded crawl without the investigation's id, which the original doesn't have
+function withoutId ({ investigation: { id, ...investigation }, pages, links }) {
+  return { investigation, pages, links }
+}
 
 // node:sqlite returns rows as objects with no prototype; spreading them into
 // plain objects lets deepEqual compare them with ordinary ones
@@ -133,13 +157,7 @@ test('two crawls that found the same urls each get their own pages, and their li
 
 test('a failed crawl is saved too', async () => {
   const db = await openDatabase(IN_MEMORY)
-  const getHtml = async url => {
-    const fetchResult = createFetchResult(url)
-    fetchResult.statusCode = 404
-    fetchResult.error = 'Response failed: 404 Not Found'
-    return fetchResult
-  }
-  const result = await crawl('https://a.example/missing', { getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
+  const result = await failedCrawl()
   assert.equal(result.investigation.status, 'failed')
 
   const id = await saveCrawl(db, result)
@@ -183,5 +201,113 @@ test('a field the database has no column for is refused instead of dropped', asy
 
   await assert.rejects(saveCrawl(db, withNewField), /Unknown named parameter 'language'/)
   assert.deepEqual(countAll(db), { investigations: 0, pages: 0, links: 0 })
+  await closeDatabase(db)
+})
+
+test('a saved crawl reads back exactly as it was, after the database is closed and opened again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claimtrace-store-'))
+  tempDirs.push(dir)
+  const filePath = path.join(dir, 'claimtrace.db')
+  const result = await sampleCrawl()
+
+  const db = await openDatabase(filePath)
+  const id = await saveCrawl(db, result)
+  await closeDatabase(db)
+
+  // Like the program starting again: a new connection to the same file
+  const reopened = await openDatabase(filePath)
+  const loaded = await loadCrawl(reopened, id)
+  await closeDatabase(reopened)
+
+  // deepEqual also checks loaded.investigation is an ordinary object, not a bare database row
+  assert.deepEqual(loaded.investigation, { id, ...result.investigation })
+  assert.deepEqual(withoutId(loaded), result)
+  // Same fields in the same order, so it writes out as exactly the same JSON as --json
+  assert.equal(crawlToJson(withoutId(loaded)), crawlToJson(result))
+})
+
+test('every value reads back: filled-in fields, null fields and a running investigation', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const sample = await sampleCrawl()
+
+  // Not a realistic page, just every column holding a value
+  const everythingFilled = {
+    ...sample.pages[2],
+    requestedUrl: 'https://b.example/old-address-of-story',
+    error: 'An error message',
+    author: 'Jane Doe',
+    date: '2026-10-08T21:42:00.000Z',
+    dateSource: 'schema:datePublished'
+  }
+  assert.ok(Object.values(everythingFilled).every(value => value !== null))
+  const nothingKnown = sample.pages[1] // the x.com page: never fetched
+  assert.equal(nothingKnown.title, null)
+
+  const result = {
+    investigation: { ...sample.investigation, status: 'running', finishedAt: null, stopReason: null },
+    pages: [sample.pages[0], everythingFilled, nothingKnown],
+    links: [sample.links[0], sample.links[2]] // start -> story, start -> x.com
+  }
+
+  const loaded = await loadCrawl(db, await saveCrawl(db, result))
+  assert.deepEqual(withoutId(loaded), result)
+  await closeDatabase(db)
+})
+
+test('loading one investigation brings back only its own pages and links', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const sample = await sampleCrawl()
+  const failed = await failedCrawl()
+
+  const first = await saveCrawl(db, sample)
+  const second = await saveCrawl(db, failed)
+  const third = await saveCrawl(db, sample)
+
+  assert.deepEqual(withoutId(await loadCrawl(db, second)), failed)
+  assert.deepEqual(withoutId(await loadCrawl(db, third)), sample)
+  assert.deepEqual(withoutId(await loadCrawl(db, first)), sample)
+  await closeDatabase(db)
+})
+
+test('loading an id that was never saved gives null', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  await saveCrawl(db, await sampleCrawl())
+
+  assert.equal(await loadCrawl(db, 2), null)
+  assert.equal(await loadCrawl(db, 'not a number'), null)
+  await closeDatabase(db)
+})
+
+test('listInvestigations sums up each investigation, newest first', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  assert.deepEqual(await listInvestigations(db), [])
+
+  const sample = await sampleCrawl()
+  const failed = await failedCrawl()
+  const startedAt = time => ({ ...sample.investigation, startedAt: time })
+
+  const a = await saveCrawl(db, { ...sample, investigation: startedAt('2026-11-10T09:00:00.000Z') })
+  const b = await saveCrawl(db, { ...failed, investigation: { ...failed.investigation, startedAt: '2026-11-01T09:00:00.000Z' } })
+  const c = await saveCrawl(db, { ...sample, investigation: startedAt('2026-11-10T09:00:00.000Z') }) // same time as a
+
+  assert.deepEqual(await listInvestigations(db), [
+    // c and a started at the same time: the one saved later comes first
+    { id: c, startUrl: 'https://a.example/start', title: 'Start', status: 'done', startedAt: '2026-11-10T09:00:00.000Z', maxDepth: 1, pageCount: 5 },
+    { id: a, startUrl: 'https://a.example/start', title: 'Start', status: 'done', startedAt: '2026-11-10T09:00:00.000Z', maxDepth: 1, pageCount: 5 },
+    // The failed crawl's start page was never read, so it has no title
+    { id: b, startUrl: 'https://a.example/missing', title: null, status: 'failed', startedAt: '2026-11-01T09:00:00.000Z', maxDepth: 2, pageCount: 1 }
+  ])
+  await closeDatabase(db)
+})
+
+test('listInvestigations still lists an investigation with no pages, counting 0', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const { investigation } = await sampleCrawl()
+  const id = await saveCrawl(db, { investigation, pages: [], links: [] })
+
+  const [summary] = await listInvestigations(db)
+  assert.equal(summary.id, id)
+  assert.equal(summary.pageCount, 0)
+  assert.equal(summary.title, null)
   await closeDatabase(db)
 })
