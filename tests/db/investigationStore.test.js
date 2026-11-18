@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { openDatabase, closeDatabase, IN_MEMORY } from '../../src/db/database.js'
-import { saveCrawl, loadCrawl, listInvestigations, addInvestigation, finishCrawl, markUnfinishedInterrupted } from '../../src/db/investigationStore.js'
-import { createInvestigation, INVESTIGATION_STATUS } from '../../src/models/investigation.js'
+import { saveCrawl, loadCrawl, listInvestigations, addInvestigation, markRunning, finishCrawl, failInvestigation, markUnfinishedInterrupted } from '../../src/db/investigationStore.js'
+import { createInvestigation, INVESTIGATION_STATUS, STOP_REASON } from '../../src/models/investigation.js'
 import { crawl } from '../../src/crawl/crawler.js'
 import { createFetchResult } from '../../src/fetch/httpClient.js'
 import { crawlToJson } from '../../src/output/jsonWriter.js'
@@ -433,5 +433,57 @@ test('markUnfinishedInterrupted fails every queued and running investigation, an
   // Nothing left to mark, and an interrupted crawl can't be finished afterwards
   assert.equal(await markUnfinishedInterrupted(db), 0)
   await assert.rejects(finishCrawl(db, running, await sampleCrawl()), /no unfinished investigation with that id/)
+  await closeDatabase(db)
+})
+
+test('markRunning starts a queued investigation, with started_at set to when it started', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const id = await addInvestigation(db, waitingInvestigation({ now: new Date('2026-11-18T09:00:00Z') }))
+
+  await markRunning(db, id, { now: new Date('2026-11-18T09:00:30Z') })
+  assert.deepEqual(rows(db, 'SELECT status, started_at, finished_at FROM investigations WHERE id = ?', id),
+    [{ status: 'running', started_at: '2026-11-18T09:00:30.000Z', finished_at: null }])
+  await closeDatabase(db)
+})
+
+test('markRunning refuses an investigation that isn\'t queued', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const running = await addInvestigation(db, waitingInvestigation({ status: INVESTIGATION_STATUS.RUNNING }))
+  const done = await saveCrawl(db, await sampleCrawl())
+
+  for (const id of [99, running, done]) {
+    await assert.rejects(markRunning(db, id), new RegExp(`Can't start investigation ${id}: there's no queued investigation with that id`))
+  }
+  assert.equal(statusOf(db, done).status, 'done')
+  await closeDatabase(db)
+})
+
+test('failInvestigation fails one queued or running investigation and says so', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const queued = await addInvestigation(db, waitingInvestigation())
+  const running = await addInvestigation(db, waitingInvestigation({ status: INVESTIGATION_STATUS.RUNNING }))
+  const other = await addInvestigation(db, waitingInvestigation())
+  const now = new Date('2026-11-18T09:01:00Z')
+
+  assert.equal(await failInvestigation(db, queued, { stopReason: STOP_REASON.ERROR, now }), true)
+  assert.equal(await failInvestigation(db, running, { stopReason: STOP_REASON.ERROR, now }), true)
+  for (const id of [queued, running]) {
+    assert.deepEqual(statusOf(db, id), { status: 'failed', finished_at: '2026-11-18T09:01:00.000Z', stop_reason: 'error' })
+  }
+  assert.equal(statusOf(db, other).status, 'queued', 'only the one asked for')
+  await closeDatabase(db)
+})
+
+test('failInvestigation leaves a finished investigation alone and answers false instead of throwing', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const done = await saveCrawl(db, await sampleCrawl())
+  const interrupted = await addInvestigation(db, waitingInvestigation())
+  await markUnfinishedInterrupted(db, { now: new Date('2026-11-18T09:00:00Z') })
+  const before = { done: statusOf(db, done), interrupted: statusOf(db, interrupted) }
+
+  for (const id of [done, interrupted, 99]) {
+    assert.equal(await failInvestigation(db, id, { stopReason: STOP_REASON.ERROR }), false, String(id))
+  }
+  assert.deepEqual({ done: statusOf(db, done), interrupted: statusOf(db, interrupted) }, before)
   await closeDatabase(db)
 })

@@ -437,7 +437,9 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 **Saving a crawl in two parts**, for crawls the server runs in the background (Milestone 5). The server has to answer with an id straight away, long before the crawl is done:
 
 - `addInvestigation(db, investigation)` saves just the investigations row (status `queued` or `running`, no pages) and returns its id.
+- `markRunning(db, id)` changes a `queued` investigation to `running` when its turn comes, with `started_at` set to that moment. Anything that isn't queued throws.
 - `finishCrawl(db, id, result)` fills it in when the crawl is done, in one transaction: an `UPDATE` sets every investigation column from the crawl's own investigation (so `started_at` is when the crawl really started, not when it was asked for), then the pages and links go in exactly as `saveCrawl` puts them (both share one helper). The `UPDATE` only matches a row that's still `queued` or `running`, and finishing an unknown or already finished investigation throws, so a crawl's pages can never be added twice. A failure part way undoes the `UPDATE` too, leaving the investigation unfinished.
+- `failInvestigation(db, id, { stopReason })` marks one `queued` or `running` investigation as `failed` (stop reason `error` when the crawl or saving it threw). It answers `false` rather than throwing when the investigation is already finished: it's called after something has already gone wrong, and a row that was marked interrupted in the meantime is no reason to fail again.
 - `markUnfinishedInterrupted(db)` marks every `queued` or `running` investigation as `failed` with `stopReason` `interrupted`. A crawl only lives inside the server that started it, so when the server starts again, those are crawls that died with the old one. They aren't run again on their own: that would be surprising, and a page that crashed the server would crash it on every restart.
 - A test checks that `addInvestigation` + `finishCrawl` reads back exactly like `saveCrawl` of the same crawl.
 
@@ -454,6 +456,26 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 - Makes a write wait its turn. SQLite lets one connection write at a time, and by default a second one fails at once with "database is locked" (say, the CLI's `--save` while the server is saving a crawl). `PRAGMA busy_timeout = 5000` makes it wait up to 5 s instead. A test holds the write lock from a second process to check this.
 - Checks the schema version, a number SQLite stores in the file (`PRAGMA user_version`). A new database (version 0) gets the tables; one with the current version is used as it is; one made for a different version is refused with a message rather than guessed at.
 - Creates the tables and sets the version in one transaction, so a failure part way leaves an empty database, never half a schema.
+
+### Background crawls
+
+A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the server (Milestone 5) will save the investigation, answer at once with its id, and leave the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going.
+
+```js
+const runner = createCrawlRunner({ db, onEvent })
+await runner.submit({ url, depth })  // { accepted: true, id, status, queuePosition } or { accepted: false, reason }
+runner.progressOf(id)                // { queuePosition, pagesFetched, pagesWaiting, maxPages }, or null
+await runner.idle()                  // nothing running or waiting
+```
+
+- **One crawl at a time, first come first served.** The others wait in line (`queuePosition` 1 is next). Two crawls at once could both visit the same site, and the [rate limiter](#rate-limiting) isn't built for that: both would wait their second, then ask the site at the same moment. One at a time, with **one rate limiter shared by every crawl**, keeps every site's second between requests, even when one crawl starts right after another finished on the same site. Each crawl still reads robots.txt fresh. With real crawls taking 5–22 s ([Speed](#speed)), a short line is fine at this size; the way to more is a per-host lock in the rate limiter, so 2–3 crawls could share it.
+- **The line has a limit**: 5 waiting crawls, not counting the running one. A submit beyond that saves nothing and is turned away with a reason (the API will answer `503`). A submit claims its spot before it waits for its row to be saved, so two submits at the same moment can't both take the last one.
+- **Visitors choose the url and the depth, nothing else.** Every crawl gets the same page cap and time limit (25 pages, 90 s).
+- **Progress lives in memory**: the line, and how many pages the running crawl has fetched and has waiting. The crawl itself only exists in this process too, so if the server stops, nothing is lost that isn't lost anyway; the database still says `queued` or `running`, and those are marked `interrupted` when the server starts again.
+- **A crawl that goes wrong never stops the line.** If the crawl throws, or saving it fails, the investigation is marked `failed` with stop reason `error`, the error is reported through `onEvent`, and the next crawl starts. Otherwise one bad crawl would leave every later one `queued` forever.
+- **The runner prints nothing.** It reports `started`, `finished` and `error` events through `onEvent`, and the server will turn them into log lines. A log callback that throws is ignored, for the same reason.
+
+The tests hold a crawl part way through (a fake `getHtml` that only answers when the test says) to check the line, the progress numbers, and that two requests are never in progress at once. One test submits a crawl at each of 40 moments while the previous one is finishing, to check the loop never misses a crawl that arrives just as it's stopping.
 
 ### Crawler identity
 
@@ -497,7 +519,9 @@ src/
 ├── db/
 │   ├── database.js        opens the SQLite database: creates it, turns on foreign keys, checks the schema version
 │   ├── schema.sql         the tables: investigations, pages, links
-│   └── investigationStore.js  saves crawl results and reads them back (saveCrawl, addInvestigation, finishCrawl, markUnfinishedInterrupted, loadCrawl, listInvestigations)
+│   └── investigationStore.js  saves crawl results and reads them back (saveCrawl; addInvestigation, markRunning, finishCrawl, failInvestigation, markUnfinishedInterrupted for background crawls; loadCrawl, listInvestigations)
+├── server/
+│   └── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
@@ -529,6 +553,10 @@ examples/articles.txt      sample articles
 - **Saving limits:**
   - A crawl's pages are saved once it has finished, so one stopped part way (Ctrl+C, or the server stopping) has none saved. The server's crawls are saved as `queued` or `running` as soon as they're asked for, and marked `interrupted` if the server stops first.
   - `--show` of an investigation that hasn't finished yet says so instead of printing a report.
+- **Background crawl limits:**
+  - One crawl runs at a time, so a visitor may wait behind others (at most 5 in line).
+  - The line and the progress are kept in memory, so a restart ends every queued and running crawl (they're marked `interrupted`, not run again).
+  - `pagesWaiting` runs one page behind: `crawl()` counts the links waiting as each page is recorded, before that page's own links are added.
   - Saved investigations can't be deleted from the command line yet (the `sqlite3` tool can, and deleting an investigation removes its pages and links).
   - A `--json` file can't be loaded into the database. That was left out until it's needed, possibly for the demo investigations in Milestone 10.
   - `node:sqlite` is still marked experimental in Node 22, so Node prints a warning (hidden by the npm scripts), and its API could still change.

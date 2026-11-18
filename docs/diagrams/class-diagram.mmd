@@ -162,10 +162,23 @@ classDiagram
             <<module>>
             +saveCrawl(db, crawlResult) Promise~id~
             +addInvestigation(db, investigation) Promise~id~
+            +markRunning(db, id)
             +finishCrawl(db, id, crawlResult)
+            +failInvestigation(db, id, stopReason) Promise~Boolean~
             +markUnfinishedInterrupted(db) Promise~count~
             +loadCrawl(db, id) Promise~CrawlResult | null~
             +listInvestigations(db) Promise~Summary[]~
+        }
+    }
+
+    namespace server {
+        class crawlRunner["crawlRunner.js"] {
+            <<module>>
+            +RUNNER_LIMITS: maxWaiting
+            +createCrawlRunner(db, maxWaiting, limits, crawlOptions, onEvent) Runner
+            +submit(url, depth) Promise~Accepted | Refused~
+            +progressOf(id) Progress | null
+            +idle() Promise
         }
     }
 
@@ -197,6 +210,11 @@ classDiagram
     cli ..> jsonWriter : --json
     cli ..> database : --save, --list, --show
     cli ..> investigationStore : --save, --list, --show
+
+    crawlRunner ..> crawler : one crawl at a time
+    crawlRunner ..> rateLimiter : one shared by every crawl
+    crawlRunner ..> investigationStore : add, markRunning, finish, fail
+    crawlRunner ..> Investigation : creates queued
 
     investigationStore ..> database : inTransaction
     investigationStore ..> Investigation : saves and loads

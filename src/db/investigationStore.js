@@ -15,9 +15,11 @@ A crawl is saved in one of two ways:
   - all at once when it's finished: saveCrawl (the CLI's --save)
   - in two parts, for a crawl that runs in the background (the
     server): addInvestigation saves the row as soon as the crawl is
-    asked for, so it has an id to send back, and finishCrawl fills in
-    the results when it's done. markUnfinishedInterrupted tidies up
-    rows a stopped server never got to finish.
+    asked for, so it has an id to send back, markRunning marks it
+    when its turn comes, and finishCrawl fills in the results when
+    it's done. failInvestigation marks one whose crawl went wrong,
+    and markUnfinishedInterrupted tidies up rows a stopped server
+    never got to finish.
 
 The SQL uses named parameters (:startUrl) rather than ?, so each
 value visibly goes with its column. node:sqlite matches them to the
@@ -59,6 +61,16 @@ const MARK_UNFINISHED_INTERRUPTED = `
   UPDATE investigations
   SET status = :failed, stop_reason = :interrupted, finished_at = :finishedAt
   WHERE status IN (:queued, :running)`
+
+const MARK_RUNNING = `
+  UPDATE investigations
+  SET status = :running, started_at = :startedAt
+  WHERE id = :id AND status = :queued`
+
+const FAIL_INVESTIGATION = `
+  UPDATE investigations
+  SET status = :failed, stop_reason = :stopReason, finished_at = :finishedAt
+  WHERE id = :id AND status IN (:queued, :running)`
 
 // The status values come from src/models/ as parameters rather than being written
 // into the SQL, so INVESTIGATION_STATUS stays the one list of them
@@ -107,6 +119,24 @@ export async function addInvestigation (db, investigation) {
 }
 
 /*************************************************************
+markRunning(db, id, { now })
+Functionality: Marks a queued investigation as running when its
+  crawl starts, with started_at set to now, so the row shows when
+  the crawl really started rather than when it was asked for.
+  Only a queued investigation changes; anything else (an unknown
+  id, one already running or finished) throws.
+
+IN:  db  - database handle from openDatabase
+     id  - from addInvestigation
+     now - when the crawl started (default the current time)
+OUT: nothing; throws if there's no queued investigation with that id
+*************************************************************/
+export async function markRunning (db, id, { now = new Date() } = {}) {
+  const { changes } = db.prepare(MARK_RUNNING).run({ id, startedAt: now.toISOString(), ...UNFINISHED })
+  if (changes === 0) throw new Error(`Can't start investigation ${id}: there's no queued investigation with that id`)
+}
+
+/*************************************************************
 finishCrawl(db, id, { investigation, pages, links })
 Functionality: Saves a finished crawl's results into the
   investigation addInvestigation saved, in one transaction:
@@ -136,6 +166,34 @@ export async function finishCrawl (db, id, { investigation, pages, links }) {
     }
     insertPagesAndLinks(db, id, pages, links)
   })
+}
+
+/*************************************************************
+failInvestigation(db, id, { stopReason, now })
+Functionality: Marks one queued or running investigation as failed,
+  for a crawl that couldn't finish (stopReason error: the crawl or
+  saving it threw). Its pages aren't saved.
+
+  An investigation that's already finished is left as it is and
+  false comes back, rather than an error: the server calls this
+  when something has already gone wrong, and a row that was, say,
+  marked interrupted in the meantime is no reason to fail again.
+
+IN:  db         - database handle from openDatabase
+     id         - from addInvestigation
+     stopReason - why (a STOP_REASON value)
+     now        - the time to record as finishedAt (default the current time)
+OUT: true if it was marked, false if it was already finished or unknown
+*************************************************************/
+export async function failInvestigation (db, id, { stopReason, now = new Date() }) {
+  const { changes } = db.prepare(FAIL_INVESTIGATION).run({
+    id,
+    failed: INVESTIGATION_STATUS.FAILED,
+    stopReason,
+    finishedAt: now.toISOString(),
+    ...UNFINISHED
+  })
+  return changes > 0
 }
 
 /*************************************************************
