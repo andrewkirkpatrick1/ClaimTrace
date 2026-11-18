@@ -457,9 +457,50 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 - Checks the schema version, a number SQLite stores in the file (`PRAGMA user_version`). A new database (version 0) gets the tables; one with the current version is used as it is; one made for a different version is refused with a message rather than guessed at.
 - Creates the tables and sets the version in one transaction, so a failure part way leaves an empty database, never half a schema.
 
+### API
+
+The web API (`src/server/api.js`) is how the page will start investigations and read them back. It's built on Node's own `node:http`, with no framework: the routing, reading the JSON body and the error answers are written out in `api.js` and `src/server/httpJson.js`, so every part of a request can be followed. (Starting the server comes in the next step.)
+
+| Request | Answer |
+|---|---|
+| `POST /api/investigations` with `{ "url": "https://...", "depth": 2 }` | `202 Accepted`, `Location: /api/investigations/7`, `{ "id": 7, "status": "running", "queuePosition": null }` |
+| `GET /api/investigations/7` | `200`, `{ investigation, progress, pages, links }` |
+| `GET /api/investigations` | `200`, `{ "investigations": [ ... ] }`, newest first (the fields `--list` shows) |
+
+**Starting an investigation** doesn't wait for the crawl, which can take a minute and a half. The request is checked ([Checking requests](#checking-requests)), the crawl goes to the [crawl runner](#background-crawls), and the answer is `202 Accepted`, meaning "taken on, not done yet", rather than `201 Created`, which would mean the thing is ready. `Location` says where to look; `status` is `running` if it started straight away, or `queued` with its `queuePosition` (1 = next).
+
+**Reading one back** gives the same `{ investigation, pages, links }` as a [`--json` file](#json-output), with the investigation's `id`, plus `progress`:
+
+```json
+{
+  "investigation": { "id": 7, "startUrl": "https://...", "status": "running", "finishedAt": null, ... },
+  "progress": { "queuePosition": null, "pagesFetched": 8, "pagesWaiting": 11, "maxPages": 25 },
+  "pages": [],
+  "links": []
+}
+```
+
+While the crawl is queued or running, `progress` says how far it has got and `pages` and `links` are empty. Once `status` is `done` or `failed`, `progress` is `null` and the whole crawl is there. A `failed` investigation is still a `200`: the request worked, and the failure is what it found. The page will ask every second or so until the status changes.
+
+**Errors** are always `{ "error": "a sentence" }`, written to be shown to the visitor as they are:
+
+| Status | When |
+|---|---|
+| `400` Bad Request | the body is empty, not UTF-8 or not valid JSON, or a value can't be used (the [validation](#checking-requests)'s own sentence). Also a body cut off because the visitor hung up: that's their connection, not a bug, so it isn't logged as one |
+| `404` Not Found | no investigation with that id, an id that can't exist (`abc`, `07`), or a path that isn't there |
+| `405` Method Not Allowed | the path exists but not with that method (`DELETE /api/investigations/7`); `Allow` lists the methods it takes |
+| `413` Content Too Large | the body is over 10 KB, judged by `Content-Length` before anything is read, or counted as it arrives when it's sent in chunks; the connection is closed after |
+| `415` Unsupported Media Type | the body isn't sent as `Content-Type: application/json` |
+| `503` Service Unavailable | 5 investigations are already waiting; `Retry-After: 60` |
+| `500` Internal Server Error | a bug or a database failure. The answer only says "Something went wrong on the server."; the real error goes to the server's log, since its message and stack would show how the server works inside |
+
+Every answer also has `Cache-Control: no-store`, so a browser asking for the same investigation every second always gets the latest progress, and `X-Content-Type-Options: nosniff`, so browsers take it as the JSON it says it is. The JSON is indented like `--json` files, to read well with `curl`.
+
+Not there yet: a limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and the web page itself, which comes in Milestone 7 from this same server (so it needs no CORS).
+
 ### Background crawls
 
-A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the server (Milestone 5) will save the investigation, answer at once with its id, and leave the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going.
+A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the [API](#api) saves the investigation, answers at once with its id, and leaves the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going.
 
 ```js
 const runner = createCrawlRunner({ db, onEvent })
@@ -541,6 +582,8 @@ src/
 │   ├── schema.sql         the tables: investigations, pages, links
 │   └── investigationStore.js  saves crawl results and reads them back (saveCrawl; addInvestigation, markRunning, finishCrawl, failInvestigation, markUnfinishedInterrupted for background crawls; loadCrawl, listInvestigations)
 ├── server/
+│   ├── api.js             the web API: routes, the three endpoints, error answers
+│   ├── httpJson.js        reads a request's JSON body safely, sends JSON answers, HttpError
 │   ├── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
 │   └── requestValidation.js  checks what visitors send: the url and depth, and investigation ids
 ├── url/

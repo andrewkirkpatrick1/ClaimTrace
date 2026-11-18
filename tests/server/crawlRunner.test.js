@@ -4,8 +4,7 @@ import { createCrawlRunner, RUNNER_LIMITS } from '../../src/server/crawlRunner.j
 import { crawl } from '../../src/crawl/crawler.js'
 import { openDatabase, closeDatabase, IN_MEMORY } from '../../src/db/database.js'
 import { loadCrawl, listInvestigations, markUnfinishedInterrupted } from '../../src/db/investigationStore.js'
-import { createFetchResult } from '../../src/fetch/httpClient.js'
-import { articleHtml, allowAllRobots, noWaiting } from '../helpers.js'
+import { articleHtml, allowAllRobots, noWaiting, fakeGetHtml, gatedGetHtml, letEverythingThrough } from '../helpers.js'
 
 // A tiny fake web: one article linking to two pages, and a second article with no links
 const A_START = 'https://a.example/start'
@@ -17,54 +16,7 @@ const WEB = {
   [C_START]: articleHtml('C start')
 }
 
-// Answers from WEB (every link in it goes to another of its pages)
-async function fakeGetHtml (url) {
-  const result = createFetchResult(url)
-  result.finalUrl = url
-  result.statusCode = 200
-  result.html = WEB[url]
-  return result
-}
-
-/*************************************************************
-gatedGetHtml()
-A getHtml that holds every request until the test lets it through,
-so a test can look at the runner part way through a crawl.
-
-  await gate.requested()  waits until a request is being held
-  gate.release()          lets the oldest held request through
-  gate.maxAtOnce          the most requests that were ever in progress together
-*************************************************************/
-function gatedGetHtml () {
-  const held = [] //       resolve functions of the held requests
-  const lookingFor = [] // resolve functions of tests waiting for a request
-  let inProgress = 0
-  const gate = {
-    maxAtOnce: 0,
-    getHtml: async url => {
-      inProgress++
-      gate.maxAtOnce = Math.max(gate.maxAtOnce, inProgress)
-      await new Promise(resolve => {
-        held.push(resolve)
-        lookingFor.shift()?.()
-      })
-      try {
-        return await fakeGetHtml(url)
-      } finally {
-        inProgress--
-      }
-    },
-    requested: () => new Promise(resolve => held.length > 0 ? resolve() : lookingFor.push(resolve)),
-    release: () => held.shift()()
-  }
-  return gate
-}
-
-// Lets every request through, one at a time, until the runner has nothing left to do
-async function letEverythingThrough (gate, runner) {
-  const idle = runner.idle().then(() => false)
-  while (await Promise.race([gate.requested().then(() => true), idle])) gate.release()
-}
+const fakeWeb = fakeGetHtml(WEB)
 
 // A clock for the database times that moves on a minute each time it's read
 function minuteClock (start = '2026-11-18T09:00:00Z') {
@@ -77,7 +29,7 @@ async function newRunner (options = {}) {
   const events = []
   const runner = createCrawlRunner({
     db,
-    crawlOptions: { getHtml: fakeGetHtml, robots: allowAllRobots, rateLimiter: noWaiting },
+    crawlOptions: { getHtml: fakeWeb, robots: allowAllRobots, rateLimiter: noWaiting },
     onEvent: event => events.push(event),
     ...options
   })
@@ -102,7 +54,7 @@ test('a submitted crawl runs in the background and is saved just as crawl() retu
 
   await runner.idle()
   const saved = await loadCrawl(db, 1)
-  const direct = await crawl(A_START, { maxDepth: 1, getHtml: fakeGetHtml, robots: allowAllRobots, rateLimiter: noWaiting })
+  const direct = await crawl(A_START, { maxDepth: 1, getHtml: fakeWeb, robots: allowAllRobots, rateLimiter: noWaiting })
   assert.deepEqual(saved.pages, direct.pages)
   assert.deepEqual(saved.links, direct.links)
   assert.deepEqual(withoutTimes(saved.investigation), withoutTimes(direct.investigation))
@@ -117,7 +69,7 @@ test('a submitted crawl runs in the background and is saved just as crawl() retu
 })
 
 test('crawls run one at a time, in the order they were submitted', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner, events } = await newRunner({ crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
 
   const first = await runner.submit({ url: A_START, depth: 1 })
@@ -143,7 +95,7 @@ test('crawls run one at a time, in the order they were submitted', async () => {
 })
 
 test('progressOf follows the running crawl page by page, and the line moves up', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner } = await newRunner({ crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
   await runner.submit({ url: A_START, depth: 1 })
   await runner.submit({ url: C_START, depth: 1 })
@@ -171,7 +123,7 @@ test('progressOf follows the running crawl page by page, and the line moves up',
 })
 
 test('a crawl shows as started when it leaves the line, not when it was submitted', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner } = await newRunner({ now: minuteClock(), crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
 
   await runner.submit({ url: A_START, depth: 1 }) // saved 09:00, started 09:01
@@ -192,7 +144,7 @@ test('a crawl shows as started when it leaves the line, not when it was submitte
 })
 
 test('when the line is full, a submit is turned away and nothing is saved', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner } = await newRunner({ maxWaiting: 2, crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
   assert.equal(RUNNER_LIMITS.maxWaiting, 5)
 
@@ -218,7 +170,7 @@ test('when the line is full, a submit is turned away and nothing is saved', asyn
 })
 
 test('two submits at the same moment can\'t both take the last spot in line', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner } = await newRunner({ maxWaiting: 1, crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
   await runner.submit({ url: A_START, depth: 1 }) // running
 
@@ -256,7 +208,7 @@ test('a crawl that throws is saved as failed with stop reason error, and the nex
 })
 
 test('a crawl whose investigation was marked interrupted meanwhile isn\'t saved over it, and the line keeps moving', async () => {
-  const gate = gatedGetHtml()
+  const gate = gatedGetHtml(fakeWeb)
   const { db, runner, events } = await newRunner({ crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
   await runner.submit({ url: C_START, depth: 1 })
   await runner.submit({ url: C_START, depth: 1 })
@@ -322,7 +274,7 @@ test('every crawl gets the visitor\'s depth, the runner\'s limits and one shared
     calls.push(options)
     return crawl(url, options)
   }
-  const crawlOptions = { getHtml: fakeGetHtml, robots: allowAllRobots }
+  const crawlOptions = { getHtml: fakeWeb, robots: allowAllRobots }
   const { db, runner } = await newRunner({ crawl: recording, crawlOptions, limits: { maxPages: 2, timeLimitMs: 5000 } })
 
   await runner.submit({ url: A_START, depth: 2 })
@@ -366,7 +318,7 @@ test('a crawl submitted at any moment while the last one is finishing still runs
       if (url === A_START) await firstCanFinish
       return crawl(url, options)
     }
-    const runner = createCrawlRunner({ db, crawl: held, crawlOptions: { getHtml: fakeGetHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
+    const runner = createCrawlRunner({ db, crawl: held, crawlOptions: { getHtml: fakeWeb, robots: allowAllRobots, rateLimiter: noWaiting } })
 
     await runner.submit({ url: A_START, depth: 0 })
     finishFirst()

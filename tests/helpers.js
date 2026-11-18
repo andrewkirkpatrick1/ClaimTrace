@@ -109,6 +109,69 @@ export const noWaiting = Object.freeze({
 })
 
 /*************************************************************
+fakeGetHtml(web)
+A getHtml (see src/fetch/httpClient.js) that answers from a fake
+web instead of the internet: web is { url: html }. A url that's in
+it answers 200 with its html, any other 404. Nothing redirects.
+*************************************************************/
+export function fakeGetHtml (web) {
+  return async url => {
+    const result = createFetchResult(url)
+    result.finalUrl = url
+    if (web[url]) {
+      result.statusCode = 200
+      result.html = web[url]
+    } else {
+      result.statusCode = 404
+      result.error = 'Response failed: 404 Not Found'
+    }
+    return result
+  }
+}
+
+/*************************************************************
+gatedGetHtml(getHtml)
+Wraps a getHtml so every request is held until the test lets it
+through, so a test can look at a crawl (or the server) part way.
+
+  gate.getHtml            the getHtml to give the crawler
+  await gate.requested()  waits until a request is being held
+  gate.release()          lets the oldest held request through
+  gate.maxAtOnce          the most requests ever in progress together
+*************************************************************/
+export function gatedGetHtml (getHtml) {
+  const held = [] //       resolve functions of the held requests
+  const lookingFor = [] // resolve functions of tests waiting for a request
+  let inProgress = 0
+  const gate = {
+    maxAtOnce: 0,
+    getHtml: async url => {
+      inProgress++
+      gate.maxAtOnce = Math.max(gate.maxAtOnce, inProgress)
+      await new Promise(resolve => {
+        held.push(resolve)
+        lookingFor.shift()?.()
+      })
+      try {
+        return await getHtml(url)
+      } finally {
+        inProgress--
+      }
+    },
+    requested: () => new Promise(resolve => held.length > 0 ? resolve() : lookingFor.push(resolve)),
+    release: () => held.shift()()
+  }
+  return gate
+}
+
+// Lets every held request through, one at a time, until the crawl runner
+// (src/server/crawlRunner.js) has nothing left to do
+export async function letEverythingThrough (gate, runner) {
+  const idle = runner.idle().then(() => false)
+  while (await Promise.race([gate.requested().then(() => true), idle])) gate.release()
+}
+
+/*************************************************************
 sampleCrawl()
 A real crawl result (from crawl()) over a tiny fake web, for tests
 that need one to save or write out:
@@ -122,7 +185,7 @@ Pages come out in the order: start, x.com, story, gone, more (the
 x.com page is recorded as soon as it's found).
 *************************************************************/
 export async function sampleCrawl () {
-  const web = {
+  const getHtml = fakeGetHtml({
     'https://a.example/start': articleHtml('Start', [
       'https://b.example/story',
       'https://c.example/gone',
@@ -131,18 +194,6 @@ export async function sampleCrawl () {
     ]),
     'https://b.example/story': articleHtml('Story'),
     'https://a.example/more': articleHtml('More')
-  }
-  const getHtml = async url => {
-    const result = createFetchResult(url)
-    result.finalUrl = url
-    if (web[url]) {
-      result.statusCode = 200
-      result.html = web[url]
-    } else {
-      result.statusCode = 404
-      result.error = 'Response failed: 404 Not Found'
-    }
-    return result
-  }
+  })
   return crawl('https://a.example/start', { maxDepth: 1, getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
 }

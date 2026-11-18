@@ -172,6 +172,20 @@ classDiagram
     }
 
     namespace server {
+        class api["api.js"] {
+            <<module>>
+            +RETRY_AFTER_SECONDS: 60
+            +createApiHandler(db, runner, onEvent) RequestHandler
+            +createApiServer(db, runner, onEvent) http.Server
+            -ROUTES: POST/GET /api/investigations, GET /api/investigations/:id
+        }
+        class httpJson["httpJson.js"] {
+            <<module>>
+            +HTTP_LIMITS: maxBodyBytes
+            +HttpError(status, message, headers)
+            +readJsonBody(req) Promise~JSON~
+            +sendJson(res, status, body, headers)
+        }
         class crawlRunner["crawlRunner.js"] {
             <<module>>
             +RUNNER_LIMITS: maxWaiting
@@ -217,6 +231,10 @@ classDiagram
     cli ..> database : --save, --list, --show
     cli ..> investigationStore : --save, --list, --show
 
+    api ..> httpJson : read body, send answers
+    api ..> requestValidation : check url, depth, id
+    api ..> crawlRunner : submit, progressOf
+    api ..> investigationStore : loadCrawl, listInvestigations
     crawlRunner ..> crawler : one crawl at a time
     crawlRunner ..> rateLimiter : one shared by every crawl
     crawlRunner ..> investigationStore : add, markRunning, finish, fail
