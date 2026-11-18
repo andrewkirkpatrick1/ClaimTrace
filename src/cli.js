@@ -8,6 +8,7 @@ import { createRateLimiter, RATE_LIMITS } from './crawl/rateLimiter.js'
 import { openDatabase, closeDatabase, databasePath } from './db/database.js'
 import { saveCrawl, loadCrawl, listInvestigations } from './db/investigationStore.js'
 import { printResult, printTotals, printCrawl, printCrawlProgress, printCrawlWait, printInvestigationList } from './output/consolePrinter.js'
+import { INVESTIGATION_STATUS } from './models/investigation.js'
 import { writeCrawlJson } from './output/jsonWriter.js'
 
 const USAGE = `Usage:
@@ -196,6 +197,12 @@ async function showSaved (values) {
   try {
     const result = await loadCrawl(db, id)
     if (!result) return fail(`No saved investigation with id ${id} (see --list)`)
+
+    // A crawl the server is still running (or has waiting) has no results to show yet
+    const { status } = result.investigation
+    if (status === INVESTIGATION_STATUS.QUEUED || status === INVESTIGATION_STATUS.RUNNING) {
+      return fail(`Investigation ${id} hasn't finished yet (status ${status}), so there's nothing to show`)
+    }
 
     const started = result.investigation.startedAt.slice(0, 16).replace('T', ' ')
     console.log(`Saved investigation ${id}, crawled ${started} UTC`)

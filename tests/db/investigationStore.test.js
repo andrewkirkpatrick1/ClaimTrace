@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { openDatabase, closeDatabase, IN_MEMORY } from '../../src/db/database.js'
-import { saveCrawl, loadCrawl, listInvestigations } from '../../src/db/investigationStore.js'
+import { saveCrawl, loadCrawl, listInvestigations, addInvestigation, finishCrawl, markUnfinishedInterrupted } from '../../src/db/investigationStore.js'
+import { createInvestigation, INVESTIGATION_STATUS } from '../../src/models/investigation.js'
 import { crawl } from '../../src/crawl/crawler.js'
 import { createFetchResult } from '../../src/fetch/httpClient.js'
 import { crawlToJson } from '../../src/output/jsonWriter.js'
@@ -309,5 +310,128 @@ test('listInvestigations still lists an investigation with no pages, counting 0'
   assert.equal(summary.id, id)
   assert.equal(summary.pageCount, 0)
   assert.equal(summary.title, null)
+  await closeDatabase(db)
+})
+
+
+/*************************************************************
+A crawl saved in two parts (the server): addInvestigation when it's
+asked for, finishCrawl when it's done, markUnfinishedInterrupted
+when the server starts again.
+*************************************************************/
+
+// The investigation a server saves when a crawl is asked for: no results yet
+function waitingInvestigation ({ status = INVESTIGATION_STATUS.QUEUED, startUrl = 'https://a.example/start', now = new Date('2026-11-17T09:00:00Z') } = {}) {
+  return createInvestigation({ startUrl, maxDepth: 1, maxPages: 25, timeLimitMs: 90_000, status, now })
+}
+
+function statusOf (db, id) {
+  return rows(db, 'SELECT status, finished_at, stop_reason FROM investigations WHERE id = ?', id)[0]
+}
+
+test('addInvestigation saves just the investigation, which loads back with no pages or links', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const investigation = waitingInvestigation()
+
+  const id = await addInvestigation(db, investigation)
+  assert.equal(id, 1)
+  assert.deepEqual(countAll(db), { investigations: 1, pages: 0, links: 0 })
+  assert.deepEqual(await loadCrawl(db, id), { investigation: { id, ...investigation }, pages: [], links: [] })
+
+  // It shows in the list too, with no title yet
+  const [summary] = await listInvestigations(db)
+  assert.deepEqual({ status: summary.status, pageCount: summary.pageCount, title: summary.title }, { status: 'queued', pageCount: 0, title: null })
+  await closeDatabase(db)
+})
+
+test('addInvestigation refuses a field the database has no column for', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  await assert.rejects(addInvestigation(db, { ...waitingInvestigation(), queuePosition: 1 }), /Unknown named parameter 'queuePosition'/)
+  assert.deepEqual(countAll(db), { investigations: 0, pages: 0, links: 0 })
+  await closeDatabase(db)
+})
+
+test('addInvestigation then finishCrawl saves exactly what saveCrawl does', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const result = await sampleCrawl()
+
+  for (const status of [INVESTIGATION_STATUS.QUEUED, INVESTIGATION_STATUS.RUNNING]) {
+    const id = await addInvestigation(db, waitingInvestigation({ status }))
+    await finishCrawl(db, id, result)
+    // Every column comes from the crawl's own investigation, started_at included
+    assert.deepEqual(withoutId(await loadCrawl(db, id)), result, status)
+    assert.equal(crawlToJson(withoutId(await loadCrawl(db, id))), crawlToJson(result), status)
+  }
+
+  const saved = await saveCrawl(db, result)
+  assert.deepEqual(withoutId(await loadCrawl(db, saved)), withoutId(await loadCrawl(db, 1)))
+  assert.deepEqual(countAll(db), { investigations: 3, pages: 15, links: 12 })
+  await closeDatabase(db)
+})
+
+test('finishCrawl only touches its own investigation, even if the result carries another id', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const first = await addInvestigation(db, waitingInvestigation())
+  const second = await addInvestigation(db, waitingInvestigation())
+  const result = await sampleCrawl()
+
+  await finishCrawl(db, second, { ...result, investigation: { id: first, ...result.investigation } })
+  assert.equal(statusOf(db, first).status, 'queued')
+  assert.equal(statusOf(db, second).status, 'done')
+  assert.equal((await loadCrawl(db, first)).pages.length, 0)
+  assert.equal((await loadCrawl(db, second)).pages.length, 5)
+  await closeDatabase(db)
+})
+
+test('finishCrawl refuses an unknown id or a finished investigation, and saves nothing', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const result = await sampleCrawl()
+  const done = await saveCrawl(db, result)
+  const failed = await saveCrawl(db, await failedCrawl())
+  const before = countAll(db)
+
+  for (const id of [99, done, failed]) {
+    await assert.rejects(finishCrawl(db, id, result), new RegExp(`Can't finish investigation ${id}: there's no unfinished investigation with that id`))
+  }
+  assert.deepEqual(countAll(db), before)
+  assert.equal(statusOf(db, failed).status, 'failed')
+  await closeDatabase(db)
+})
+
+test('if finishCrawl fails partway, the investigation stays unfinished with no pages', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const id = await addInvestigation(db, waitingInvestigation())
+  const result = await sampleCrawl()
+  const broken = { ...result, links: [...result.links, { ...result.links[0], target: 'https://nowhere.example/page' }] }
+
+  await assert.rejects(finishCrawl(db, id, broken), /https:\/\/nowhere\.example\/page isn't one of the crawl's pages/)
+
+  // The UPDATE was rolled back along with the pages, so it can still be finished
+  assert.deepEqual(statusOf(db, id), { status: 'queued', finished_at: null, stop_reason: null })
+  assert.deepEqual(countAll(db), { investigations: 1, pages: 0, links: 0 })
+  await finishCrawl(db, id, result)
+  assert.deepEqual(withoutId(await loadCrawl(db, id)), result)
+  await closeDatabase(db)
+})
+
+test('markUnfinishedInterrupted fails every queued and running investigation, and leaves finished ones alone', async () => {
+  const db = await openDatabase(IN_MEMORY)
+  const done = await saveCrawl(db, await sampleCrawl())
+  const failed = await saveCrawl(db, await failedCrawl())
+  const queued = await addInvestigation(db, waitingInvestigation({ status: INVESTIGATION_STATUS.QUEUED }))
+  const running = await addInvestigation(db, waitingInvestigation({ status: INVESTIGATION_STATUS.RUNNING }))
+  const before = { done: statusOf(db, done), failed: statusOf(db, failed) }
+
+  const now = new Date('2026-11-17T10:00:00Z')
+  assert.equal(await markUnfinishedInterrupted(db, { now }), 2)
+
+  for (const id of [queued, running]) {
+    assert.deepEqual(statusOf(db, id), { status: 'failed', finished_at: '2026-11-17T10:00:00.000Z', stop_reason: 'interrupted' })
+  }
+  assert.deepEqual({ done: statusOf(db, done), failed: statusOf(db, failed) }, before)
+
+  // Nothing left to mark, and an interrupted crawl can't be finished afterwards
+  assert.equal(await markUnfinishedInterrupted(db), 0)
+  await assert.rejects(finishCrawl(db, running, await sampleCrawl()), /no unfinished investigation with that id/)
   await closeDatabase(db)
 })

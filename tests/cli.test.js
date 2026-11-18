@@ -7,6 +7,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { startServer, readFixture, articleHtml } from './helpers.js'
+import { openDatabase, closeDatabase } from '../src/db/database.js'
+import { addInvestigation, markUnfinishedInterrupted } from '../src/db/investigationStore.js'
+import { createInvestigation, INVESTIGATION_STATUS } from '../src/models/investigation.js'
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli.js')
 
@@ -369,6 +372,43 @@ test('--show with an id that isn\'t saved, or isn\'t a number, exits 1 with a me
     assert.equal(code, 1, id)
     assert.match(stderr, new RegExp(`--show must be a whole number 1 or more, got "${id}"`), id)
   }
+})
+
+test('--show of an investigation that hasn\'t finished exits 1 without a report or a --json file', async () => {
+  const env = databaseEnv('show-unfinished')
+  const db = await openDatabase(env.CLAIMTRACE_DB)
+  for (const status of [INVESTIGATION_STATUS.QUEUED, INVESTIGATION_STATUS.RUNNING]) {
+    await addInvestigation(db, createInvestigation({ startUrl: 'https://a.example/start', maxDepth: 2, maxPages: 25, timeLimitMs: 90_000, status }))
+  }
+  await closeDatabase(db)
+
+  const exported = path.join(tempDir, 'unfinished.json')
+  for (const [id, status] of [[1, 'queued'], [2, 'running']]) {
+    const { code, stdout, stderr } = await runCli(['--show', String(id), '--json', exported], env)
+    assert.equal(code, 1, status)
+    assert.match(stderr, new RegExp(`Investigation ${id} hasn't finished yet \\(status ${status}\\), so there's nothing to show`))
+    assert.equal(stdout, '')
+  }
+  assert.equal(fs.existsSync(exported), false)
+
+  // --list shows them, with no title or pages yet
+  const listed = await runCli(['--list'], env)
+  assert.match(listed.stdout, /^ +2  \d{4}-\d\d-\d\d \d\d:\d\d  running +2 +0  \(no title\)$/m)
+  assert.match(listed.stdout, /^ +1  \d{4}-\d\d-\d\d \d\d:\d\d  queued +2 +0  \(no title\)$/m)
+})
+
+test('--show of an interrupted investigation prints its report, saying why it has no pages', async () => {
+  const env = databaseEnv('show-interrupted')
+  const db = await openDatabase(env.CLAIMTRACE_DB)
+  await addInvestigation(db, createInvestigation({ startUrl: 'https://a.example/start', maxDepth: 2, maxPages: 25, timeLimitMs: 90_000 }))
+  await markUnfinishedInterrupted(db)
+  await closeDatabase(db)
+
+  const { code, stdout } = await runCli(['--show', '1'], env)
+  assert.equal(code, 0)
+  assert.match(stdout, /Crawl: https:\/\/a\.example\/start/)
+  assert.match(stdout, /Status: +failed, 0 pages \(0 fetched,/)
+  assert.match(stdout, /Stopped: +the server stopped before this crawl finished, so none of its pages were saved/)
 })
 
 test('a database that can\'t be opened stops a --save crawl before anything is fetched', async () => {

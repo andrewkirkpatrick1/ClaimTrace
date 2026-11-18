@@ -134,16 +134,27 @@ printCrawl({ investigation, pages, links })
 Functionality: Prints a crawl's results: a summary of the run, then
   every page grouped by depth. Each page shows its title, url, site
   and date, and (below depth 0) which page linked to it.
+  Only for finished investigations (done or failed): a queued or
+  running one has no finish time or pages yet.
 *************************************************************/
 export function printCrawl ({ investigation, pages, links }) {
   const lines = [DIVIDER, `Crawl: ${investigation.startUrl}`, DIVIDER]
 
+  // An interrupted crawl's finish time is when a restarted server noticed it,
+  // which could be days later, so how long it took isn't known
   const seconds = (Date.parse(investigation.finishedAt) - Date.parse(investigation.startedAt)) / 1000
+  const took = investigation.stopReason === STOP_REASON.INTERRUPTED ? '' : ` in ${seconds.toFixed(1)}s`
   const waited = `${(investigation.waitedMs / 1000).toFixed(1)}s waiting between requests`
-  lines.push(`Status:    ${investigation.status}, ${count(pages.length, 'page')} in ${seconds.toFixed(1)}s (${investigation.pagesFetched} fetched, ${waited}, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
+  lines.push(`Status:    ${investigation.status}, ${count(pages.length, 'page')}${took} (${investigation.pagesFetched} fetched, ${waited}, depth ${investigation.maxDepth}, cap ${investigation.maxPages})`)
 
   const notVisited = `${count(investigation.unfollowed, 'page')} found but not visited`
-  if (investigation.status === INVESTIGATION_STATUS.FAILED) {
+  // Interrupted and error crawls are failed too, but checked first: they never
+  // saved any pages, so the failed branch's pages[0] isn't there
+  if (investigation.stopReason === STOP_REASON.INTERRUPTED) {
+    lines.push('Stopped:   the server stopped before this crawl finished, so none of its pages were saved')
+  } else if (investigation.stopReason === STOP_REASON.ERROR) {
+    lines.push('Stopped:   the crawl hit an unexpected error, so none of its pages were saved')
+  } else if (investigation.status === INVESTIGATION_STATUS.FAILED) {
     // Nothing was crawled, so "every page was visited" would be untrue. The start page is always pages[0].
     lines.push(`Stopped:   the start page couldn't be fetched (${pages[0].error})`)
   } else if (investigation.stopReason === STOP_REASON.PAGE_CAP) {

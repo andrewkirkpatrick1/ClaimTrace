@@ -110,3 +110,18 @@ test('finishInvestigation returns a finished copy with results and leaves the or
   assert.equal(failed.waitedMs, 0) //            kept from the running investigation
   assert.equal(STOP_REASON.TIME_LIMIT, 'timeLimit')
 })
+
+test('createInvestigation can start queued, for a crawl that waits its turn', () => {
+  const investigation = createInvestigation({ startUrl: 'https://a.example', maxDepth: 2, maxPages: 25, timeLimitMs: 90_000, status: INVESTIGATION_STATUS.QUEUED })
+  assert.equal(investigation.status, 'queued')
+  assert.equal(investigation.finishedAt, null)
+  assert.equal(investigation.stopReason, null)
+})
+
+test('the statuses and stop reasons for crawls that never finished can\'t be changed by accident', () => {
+  assert.equal(INVESTIGATION_STATUS.QUEUED, 'queued')
+  assert.equal(STOP_REASON.INTERRUPTED, 'interrupted')
+  assert.equal(STOP_REASON.ERROR, 'error')
+  assert.ok(Object.isFrozen(INVESTIGATION_STATUS))
+  assert.ok(Object.isFrozen(STOP_REASON))
+})

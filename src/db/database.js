@@ -24,6 +24,9 @@ export const SCHEMA_VERSION = 1
 
 const SCHEMA_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'schema.sql')
 
+// How long a write waits for another connection's write to finish (see openDatabase)
+export const BUSY_TIMEOUT_MS = 5000
+
 // Opens a database that only exists in memory, gone when it's closed (for tests)
 export const IN_MEMORY = ':memory:'
 
@@ -52,7 +55,8 @@ Functionality: Opens the database file, creating it (and its folder)
   if it isn't there yet.
   1. Creates the folder, since SQLite creates the file but not the
      folders above it
-  2. Turns on foreign keys for this connection
+  2. Turns on foreign keys for this connection, and makes a write
+     wait its turn when another connection is writing
   3. Checks the schema version:
        0              - a new database: creates the tables
        SCHEMA_VERSION - already set up, nothing to do
@@ -79,6 +83,11 @@ export async function openDatabase (filePath, { schemaFile = SCHEMA_FILE } = {})
 
   try {
     db.exec('PRAGMA foreign_keys = ON')
+
+    // SQLite lets one connection write at a time. Without this, a second one
+    // (say, the CLI's --save while the server is saving a crawl) fails at once
+    // with "database is locked"; with it, it waits up to 5 s for its turn.
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
 
     const { user_version: version } = db.prepare('PRAGMA user_version').get()
     if (version === 0) {

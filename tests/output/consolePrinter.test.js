@@ -161,6 +161,28 @@ test('printCrawl says why a failed crawl stopped, instead of "every page was vis
   assert.doesNotMatch(output, /every page within depth/)
 })
 
+// What a crawl that never finished looks like once it's marked: failed, with no pages or links
+function unfinishedCrawl (stopReason, finishedAt) {
+  const started = createInvestigation({ startUrl: 'https://www.example.com/start', maxDepth: 2, maxPages: 25, timeLimitMs: 90_000, now: new Date('2026-11-17T09:00:00Z') })
+  const investigation = finishInvestigation(started, { status: 'failed', pagesFetched: 0, stopReason, now: new Date(finishedAt) })
+  return { investigation, pages: [], links: [] }
+}
+
+test('printCrawl says when the server stopped before the crawl finished, without a made-up duration', t => {
+  // Marked interrupted two days later, when the server started again
+  const output = captureOutput(t, () => printCrawl(unfinishedCrawl(STOP_REASON.INTERRUPTED, '2026-11-19T09:00:00Z')))
+  assert.match(output, /Status: +failed, 0 pages \(0 fetched, 0\.0s waiting between requests, depth 2, cap 25\)/)
+  assert.match(output, /Stopped: +the server stopped before this crawl finished, so none of its pages were saved/)
+  assert.doesNotMatch(output, /start page couldn't be fetched|every page within depth/)
+})
+
+test('printCrawl says when the crawl hit an unexpected error', t => {
+  const output = captureOutput(t, () => printCrawl(unfinishedCrawl(STOP_REASON.ERROR, '2026-11-17T09:00:03Z')))
+  assert.match(output, /Status: +failed, 0 pages in 3\.0s \(0 fetched,/)
+  assert.match(output, /Stopped: +the crawl hit an unexpected error, so none of its pages were saved/)
+  assert.doesNotMatch(output, /start page couldn't be fetched|every page within depth/)
+})
+
 test('printCrawl says "1 page", not "1 pages"', t => {
   const crawlResult = sampleCrawl({ stopReason: STOP_REASON.PAGE_CAP, unfollowed: 1, waitedMs: 0 })
   crawlResult.pages = crawlResult.pages.slice(0, 1)

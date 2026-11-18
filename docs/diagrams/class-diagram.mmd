@@ -142,10 +142,10 @@ classDiagram
             <<investigation.js>>
             startUrl: String
             maxDepth, maxPages, timeLimitMs: Number
-            status: running | done | failed
+            status: queued | running | done | failed
             startedAt, finishedAt: String
             pagesFetched, unfollowed, waitedMs: Number
-            stopReason: complete | pageCap | timeLimit
+            stopReason: complete | pageCap | timeLimit | interrupted | error
         }
     }
 
@@ -161,6 +161,9 @@ classDiagram
         class investigationStore["investigationStore.js"] {
             <<module>>
             +saveCrawl(db, crawlResult) Promise~id~
+            +addInvestigation(db, investigation) Promise~id~
+            +finishCrawl(db, id, crawlResult)
+            +markUnfinishedInterrupted(db) Promise~count~
             +loadCrawl(db, id) Promise~CrawlResult | null~
             +listInvestigations(db) Promise~Summary[]~
         }

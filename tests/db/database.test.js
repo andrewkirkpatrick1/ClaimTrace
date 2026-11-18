@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openDatabase, closeDatabase, inTransaction, databasePath, DEFAULT_DATABASE_PATH, SCHEMA_VERSION, IN_MEMORY } from '../../src/db/database.js'
+import { spawn } from 'node:child_process'
+import { openDatabase, closeDatabase, inTransaction, databasePath, DEFAULT_DATABASE_PATH, SCHEMA_VERSION, IN_MEMORY, BUSY_TIMEOUT_MS } from '../../src/db/database.js'
 import { fileURLToPath } from 'node:url'
 
 // These tests write rows with plain SQL, to check the tables' rules on their
@@ -89,6 +90,42 @@ test('a new database gets the three tables, the index and the schema version', a
   const indexes = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'links'").all()
   assert.ok(indexes.some(index => index.name === 'links_by_target'))
   assert.equal(schemaVersion(db), 1)
+  await closeDatabase(db)
+})
+
+// Starts another program that opens filePath, starts a write (which locks the
+// database for writing) and keeps it going for holdMs before finishing it.
+// Resolves once the lock is held, with { finished }: a promise for the program
+// ending. (Wrapped in an object because an async function that returns a promise
+// would wait for that promise too.)
+async function holdWriteLock (filePath, holdMs) {
+  const script = `
+    import { DatabaseSync } from 'node:sqlite'
+    const db = new DatabaseSync(${JSON.stringify(filePath)})
+    db.exec('BEGIN IMMEDIATE') // takes the write lock now, not at the first write
+    console.log('locked')
+    setTimeout(() => { db.exec('COMMIT'); db.close() }, ${holdMs})`
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script])
+  const finished = new Promise(resolve => child.on('close', resolve))
+  await new Promise((resolve, reject) => {
+    child.stdout.once('data', resolve)
+    child.once('close', code => reject(new Error(`the locking program ended early (exit ${code})`)))
+  })
+  return { finished }
+}
+
+test('a write waits for another program\'s write to finish instead of failing at once', async () => {
+  const filePath = tempPath('claimtrace.db')
+  const db = await openDatabase(filePath)
+  assert.equal(BUSY_TIMEOUT_MS, 5000)
+
+  const { finished } = await holdWriteLock(filePath, 300)
+  const startedAt = Date.now()
+  addInvestigation(db) // node:sqlite is synchronous: this blocks until the other program lets go
+  assert.ok(Date.now() - startedAt >= 200, 'the write waited for the lock')
+  assert.equal(countRows(db, 'investigations'), 1)
+
+  assert.equal(await finished, 0)
   await closeDatabase(db)
 })
 

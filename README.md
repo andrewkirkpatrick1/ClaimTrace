@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–4 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–4 of 10 done, Milestone 5 (the API) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -368,12 +368,12 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 | Field | Meaning |
 |---|---|
 | `startUrl`, `maxDepth`, `maxPages`, `timeLimitMs` | what the crawl was asked to do |
-| `status` | `done`, or `failed` if the start page couldn't be fetched |
+| `status` | `done`, or `failed` if the start page couldn't be fetched. A crawl the server hasn't finished yet is `queued` (waiting its turn) or `running` |
 | `startedAt`, `finishedAt` | ISO times |
 | `pagesFetched` | requests made (counts toward `maxPages`) |
 | `unfollowed` | pages found but not visited because of the page cap or the time limit |
 | `waitedMs` | time spent waiting between requests to the same site |
-| `stopReason` | `complete`, `pageCap` or `timeLimit` |
+| `stopReason` | `complete`, `pageCap` or `timeLimit`; for a `failed` crawl that never finished, `interrupted` (the server stopped first) or `error` (the crawl itself threw). Those two have no pages. `null` until the crawl finishes |
 
 **pages** (the graph's nodes, in the order they were visited)
 
@@ -434,6 +434,13 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 - It's one transaction: if anything fails part way (a link to a url that isn't one of the pages, a value a table refuses), everything already written for that crawl is undone, so the database never holds half a crawl.
 - The SQL uses named parameters (`:startUrl`) filled from the page and investigation objects. A field the database has no column for is refused ("Unknown named parameter"), so a new field added to a model can't be silently dropped.
 
+**Saving a crawl in two parts**, for crawls the server runs in the background (Milestone 5). The server has to answer with an id straight away, long before the crawl is done:
+
+- `addInvestigation(db, investigation)` saves just the investigations row (status `queued` or `running`, no pages) and returns its id.
+- `finishCrawl(db, id, result)` fills it in when the crawl is done, in one transaction: an `UPDATE` sets every investigation column from the crawl's own investigation (so `started_at` is when the crawl really started, not when it was asked for), then the pages and links go in exactly as `saveCrawl` puts them (both share one helper). The `UPDATE` only matches a row that's still `queued` or `running`, and finishing an unknown or already finished investigation throws, so a crawl's pages can never be added twice. A failure part way undoes the `UPDATE` too, leaving the investigation unfinished.
+- `markUnfinishedInterrupted(db)` marks every `queued` or `running` investigation as `failed` with `stopReason` `interrupted`. A crawl only lives inside the server that started it, so when the server starts again, those are crawls that died with the old one. They aren't run again on their own: that would be surprising, and a page that crashed the server would crash it on every restart.
+- A test checks that `addInvestigation` + `finishCrawl` reads back exactly like `saveCrawl` of the same crawl.
+
 **Reading it back** (`loadCrawl` and `listInvestigations` in the same file):
 
 - `loadCrawl(db, id)` returns the crawl in exactly the shape `crawl()` returns, plus the investigation's `id`, or `null` if there's no such investigation. `AS` renames each column back to its field (`start_url AS startUrl`), and the columns come out in the models' field order, so a crawl read back writes out as the same JSON as `--json`. Links are read with `pages` joined in twice, once for each end, to turn the two page ids back into urls. The reads share one transaction, so they all see the database at the same moment.
@@ -444,6 +451,7 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 
 - Creates the file and its folder if they aren't there yet.
 - Turns on foreign keys. SQLite only enforces them on connections that ask (`PRAGMA foreign_keys = ON`), so every connection does.
+- Makes a write wait its turn. SQLite lets one connection write at a time, and by default a second one fails at once with "database is locked" (say, the CLI's `--save` while the server is saving a crawl). `PRAGMA busy_timeout = 5000` makes it wait up to 5 s instead. A test holds the write lock from a second process to check this.
 - Checks the schema version, a number SQLite stores in the file (`PRAGMA user_version`). A new database (version 0) gets the tables; one with the current version is used as it is; one made for a different version is refused with a message rather than guessed at.
 - Creates the tables and sets the version in one transaction, so a failure part way leaves an empty database, never half a schema.
 
@@ -489,7 +497,7 @@ src/
 ├── db/
 │   ├── database.js        opens the SQLite database: creates it, turns on foreign keys, checks the schema version
 │   ├── schema.sql         the tables: investigations, pages, links
-│   └── investigationStore.js  saves crawl results and reads them back (saveCrawl, loadCrawl, listInvestigations)
+│   └── investigationStore.js  saves crawl results and reads them back (saveCrawl, addInvestigation, finishCrawl, markUnfinishedInterrupted, loadCrawl, listInvestigations)
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
@@ -519,7 +527,8 @@ examples/articles.txt      sample articles
   - Some sites (WSJ and Reuters, for example) disallow every crawler they don't list by name, so all their pages come out `blockedByRobots`, including when they're the start page.
 - **Topic and section pages are followed like articles** when an article links to them (a site's "Faith & Values" page, a homepage). Their dates can be misleading: one topic page gave today's date in its `dc.date` tag. The date's source is always shown, but nothing checks whether a page is really an article.
 - **Saving limits:**
-  - A crawl is saved once it has finished, so one stopped part way (Ctrl+C) isn't saved. Saving while a crawl runs comes with the background crawls of Milestone 5.
+  - A crawl's pages are saved once it has finished, so one stopped part way (Ctrl+C, or the server stopping) has none saved. The server's crawls are saved as `queued` or `running` as soon as they're asked for, and marked `interrupted` if the server stops first.
+  - `--show` of an investigation that hasn't finished yet says so instead of printing a report.
   - Saved investigations can't be deleted from the command line yet (the `sqlite3` tool can, and deleting an investigation removes its pages and links).
   - A `--json` file can't be loaded into the database. That was left out until it's needed, possibly for the demo investigations in Milestone 10.
   - `node:sqlite` is still marked experimental in Node 22, so Node prints a warning (hidden by the npm scripts), and its API could still change.
@@ -536,7 +545,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
 | 4 | Save results to a database | ✅ Done |
-| 5 | API: start an investigation, get its graph as JSON | Planned |
+| 5 | API: start an investigation, get its graph as JSON | In progress |
 | 6 | Draw an interactive graph from sample data | Planned |
 | 7 | Connect front end and back end, with live progress | Planned |
 | 8 | Inspect panel, link context, "earliest found" marker | Planned |
