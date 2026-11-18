@@ -477,6 +477,26 @@ await runner.idle()                  // nothing running or waiting
 
 The tests hold a crawl part way through (a fake `getHtml` that only answers when the test says) to check the line, the progress numbers, and that two requests are never in progress at once. One test submits a crawl at each of 40 moments while the previous one is finishing, to check the loop never misses a crawl that arrives just as it's stopping.
 
+### Checking requests
+
+Anything a visitor sends could be anything, so `src/server/requestValidation.js` checks it before the server acts on it. Its two functions are pure (no database, network or HTTP), and each problem comes back as a sentence the API returns as `{ "error": "..." }`, for the page to show as it is.
+
+`validateInvestigationRequest(body)` checks the JSON sent to start an investigation, and reports the first problem it finds, always in this order:
+
+| Field | Rule | Why |
+|---|---|---|
+| (the body) | a JSON object | not `null`, an array, text or a number |
+| `url` | text, trimmed, not empty, at most 2048 characters | a pasted url often brings a space or line break with it |
+| | a full address (`new URL()` can read it) | the usual mistake, `example.com/story`, gets a message saying to start with `https://` |
+| | `http://` or `https://` only | `javascript:`, `file:`, `ftp:`, `data:` and `mailto:` urls are valid urls, but not web pages to crawl, and `file:` would mean reading the server's own files |
+| | no username or password (`https://user:pw@...`) | they'd be sent on to the site and saved in the database |
+| `depth` | the number 1 or 2 | the text `"2"` is refused rather than converted, so a page sending the wrong type finds out straight away |
+| anything else | refused, not ignored | a visitor who sends `"maxPages": 1000` learns it can't be set, instead of thinking it worked |
+
+A good request comes back as `{ ok: true, request: { url, depth } }`, with the url in its standard form (`new URL(...).href`: lowercase scheme and host, spaces encoded), so the database always holds a well-formed url.
+
+`readInvestigationId(text)` reads the id in `/api/investigations/<id>`. Only a plain positive whole number counts (`7`, not `07`, `7.0`, `0` or `-7`), so each investigation has exactly one address; anything else is `null`, and the server will answer `404`.
+
 ### Crawler identity
 
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
@@ -521,7 +541,8 @@ src/
 │   ├── schema.sql         the tables: investigations, pages, links
 │   └── investigationStore.js  saves crawl results and reads them back (saveCrawl; addInvestigation, markRunning, finishCrawl, failInvestigation, markUnfinishedInterrupted for background crawls; loadCrawl, listInvestigations)
 ├── server/
-│   └── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
+│   ├── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
+│   └── requestValidation.js  checks what visitors send: the url and depth, and investigation ids
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
@@ -553,6 +574,7 @@ examples/articles.txt      sample articles
 - **Saving limits:**
   - A crawl's pages are saved once it has finished, so one stopped part way (Ctrl+C, or the server stopping) has none saved. The server's crawls are saved as `queued` or `running` as soon as they're asked for, and marked `interrupted` if the server stops first.
   - `--show` of an investigation that hasn't finished yet says so instead of printing a report.
+- **Urls aren't checked for internal addresses yet.** A url that leads to `localhost`, a private network or a cloud server's internal address would be crawled like any other. This has to be fixed (Milestone 9) before ClaimTrace is public: a name can point anywhere, so it needs a DNS lookup, and tests need a way to still crawl their local server.
 - **Background crawl limits:**
   - One crawl runs at a time, so a visitor may wait behind others (at most 5 in line).
   - The line and the progress are kept in memory, so a restart ends every queued and running crawl (they're marked `interrupted`, not run again).

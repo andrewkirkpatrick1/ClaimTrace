@@ -180,6 +180,12 @@ classDiagram
             +progressOf(id) Progress | null
             +idle() Promise
         }
+        class requestValidation["requestValidation.js"] {
+            <<module>>
+            +REQUEST_LIMITS: maxUrlLength, depths
+            +validateInvestigationRequest(body) Valid | Refused
+            +readInvestigationId(text) Number | null
+        }
     }
 
     namespace output {
