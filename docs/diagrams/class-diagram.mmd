@@ -15,6 +15,15 @@ classDiagram
         -saveToDatabase(db, result)
     }
 
+    class serve["serve.js"] {
+        <<entry point>>
+        -main()
+        -listen(server, port, host)
+        -stop(signal)
+        -closeServer(server, graceMs)
+        -describeListenError(error, port, host) String
+    }
+
     class processPage["pipeline/processPage.js"] {
         <<module>>
         +processPage(url, getHtml, depth) PageResult
@@ -193,12 +202,18 @@ classDiagram
             +submit(url, depth) Promise~Accepted | Refused~
             +progressOf(id) Progress | null
             +idle() Promise
+        +stop()
         }
         class requestValidation["requestValidation.js"] {
             <<module>>
             +REQUEST_LIMITS: maxUrlLength, depths
             +validateInvestigationRequest(body) Valid | Refused
             +readInvestigationId(text) Number | null
+        }
+        class serverConfig["serverConfig.js"] {
+            <<module>>
+            +SERVER_DEFAULTS: port 3000, host 127.0.0.1
+            +readServerConfig(env) Config | Refused
         }
     }
 
@@ -219,6 +234,11 @@ classDiagram
             +crawlToJson(crawlResult) String
             +writeCrawlJson(filePath, crawlResult)
         }
+        class serverLog["serverLog.js"] {
+            <<module>>
+            +formatServerEvent(event, time) Line
+            +logServerEvent(event)
+        }
     }
 
     cli ..> processPage : each url (no --depth)
@@ -230,6 +250,15 @@ classDiagram
     cli ..> jsonWriter : --json
     cli ..> database : --save, --list, --show
     cli ..> investigationStore : --save, --list, --show
+
+    serve ..> serverConfig : PORT, HOST, CLAIMTRACE_DB
+    serve ..> database : open, close
+    serve ..> investigationStore : markUnfinishedInterrupted
+    serve ..> crawlRunner : create, stop
+    serve ..> rateLimiter : one for every crawl
+    serve ..> api : createApiServer
+    serve ..> serverLog : every event
+    serverConfig ..> database : databasePath
 
     api ..> httpJson : read body, send answers
     api ..> requestValidation : check url, depth, id

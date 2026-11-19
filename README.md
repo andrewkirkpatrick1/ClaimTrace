@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–4 of 10 done, Milestone 5 (the API) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. The API and the interactive graph come in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–4 of 10 done, Milestone 5 (the API) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -44,6 +44,8 @@ With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article 
 - can save the whole result as JSON with `--json` ([JSON output](#json-output))
 - can save it in a database with `--save`, then list saved crawls with `--list` and print one again with `--show <id>`, with no crawling ([Database](#database))
 
+The same crawls can be started over HTTP: `npm run serve` starts a web API that takes a url, crawls it in the background, and answers with the result as JSON ([API](#api), [Running the server](#running-the-server)).
+
 ## Getting started
 
 Requires [Node.js](https://nodejs.org) 22.13 or newer (for its built-in SQLite).
@@ -72,6 +74,10 @@ npm run crawl -- --save 'https://www.example.com/news/some-article'
 npm start -- --list
 npm start -- --show 1
 npm start -- --show 1 --json crawl-1.json
+
+# Start the web API on http://127.0.0.1:3000 (Ctrl+C stops it)
+npm run serve
+PORT=8080 npm run serve
 ```
 
 > Crawls wait at least 1 second between requests to the same site (see [Rate limiting](#rate-limiting)), so a crawl of many pages on one site takes a little while. Use `--cache` when re-running: pages from the cache aren't requested, so they don't wait.
@@ -100,6 +106,7 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
 - **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
 - **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls, `--json`, and saving and showing investigations (a crawl saved in one run is shown by the next).
+- **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
 
 The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
@@ -304,7 +311,7 @@ Every page gets a `fetchStatus`. A page that couldn't be fetched stays in the re
 
 ### JSON output
 
-`--json <file>` saves a crawl to a file as well as printing the report (`src/output/jsonWriter.js`). The file is exactly what `crawl()` returns, `{ investigation, pages, links }`: the same shape the [database](#database) stores and reads back, and that Milestone 5's API will return. A trimmed example from a real crawl:
+`--json <file>` saves a crawl to a file as well as printing the report (`src/output/jsonWriter.js`). The file is exactly what `crawl()` returns, `{ investigation, pages, links }`: the same shape the [database](#database) stores and reads back, and that the [API](#api) returns. A trimmed example from a real crawl:
 
 ```json
 {
@@ -459,7 +466,7 @@ Links have no `investigation_id` of their own: a link belongs to its source page
 
 ### API
 
-The web API (`src/server/api.js`) is how the page will start investigations and read them back. It's built on Node's own `node:http`, with no framework: the routing, reading the JSON body and the error answers are written out in `api.js` and `src/server/httpJson.js`, so every part of a request can be followed. (Starting the server comes in the next step.)
+The web API (`src/server/api.js`) is how the page will start investigations and read them back. It's built on Node's own `node:http`, with no framework: the routing, reading the JSON body and the error answers are written out in `api.js` and `src/server/httpJson.js`, so every part of a request can be followed. [Running the server](#running-the-server) says how to start it.
 
 | Request | Answer |
 |---|---|
@@ -498,6 +505,43 @@ Every answer also has `Cache-Control: no-store`, so a browser asking for the sam
 
 Not there yet: a limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and the web page itself, which comes in Milestone 7 from this same server (so it needs no CORS).
 
+### Running the server
+
+`npm run serve` starts the API (`src/serve.js`) and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
+
+| Variable | Default | |
+|---|---|---|
+| `PORT` | `3000` | `0` means any free port; the address it got is in the first log line |
+| `HOST` | `127.0.0.1` | the address to listen on. `127.0.0.1` is this computer's own, so only programs on it can reach the server. A host needs `0.0.0.0` (every network), but on a laptop that would let anyone on the same wifi use it, and make it fetch any url |
+| `CLAIMTRACE_DB` | `data/claimtrace.db` | the same database the CLI uses |
+
+A setting that can't be used (`PORT=abc`), a database that can't be opened, or a port already in use stops it before it starts, with a sentence saying why.
+
+```bash
+npm run serve
+curl -X POST http://127.0.0.1:3000/api/investigations \
+  -H 'Content-Type: application/json' -d '{"url": "https://www.example.com/news/some-article", "depth": 2}'
+curl http://127.0.0.1:3000/api/investigations/1
+```
+
+**Starting up**, in this order: read the settings, open the database, start listening, then mark investigations the last server left `queued` or `running` as `interrupted` (their crawls died with it). The sweep comes after listening so that a server that can't start, most often because one is already running on that port with the same database, gives up before changing anything; going first, it would mark the running server's crawls interrupted. No request can arrive in between: Node only hands over a request between pieces of work, and listening starting and the sweep are one piece.
+
+**Log lines** go to stdout, one per request and per crawl starting or finishing, each starting with the time (`src/output/serverLog.js`). Errors go to stderr with their stack:
+
+```
+2026-11-19T17:19:36.332Z  listening on http://127.0.0.1:3000 (database /Users/.../data/claimtrace.db)
+2026-11-19T17:19:37.578Z  crawl 1 started: https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm
+2026-11-19T17:19:37.607Z  POST /api/investigations 202 32 ms
+2026-11-19T17:19:42.101Z  GET /api/investigations/1 200 1 ms
+2026-11-19T17:19:51.438Z  crawl 1 finished: done, 22 pages
+2026-11-19T17:19:53.030Z  stopping (SIGINT): no new requests or crawls
+2026-11-19T17:19:53.030Z  stopped
+```
+
+The crawl's `started` line comes before its `POST` line because a request is logged once it has been answered, and a crawl with nothing ahead of it starts while the answer is being made.
+
+**Stopping.** Ctrl+C sends `SIGINT`, and a hosting service sends `SIGTERM` when it restarts or redeploys. Either one stops the runner taking crawls, stops listening, gives requests already being answered up to 3 s to finish (they take milliseconds), marks what's still `queued` or `running` as `interrupted`, closes the database and exits. It doesn't wait for the running crawl: that can take a minute and a half, and hosts kill a server a few seconds after asking it to stop. A server killed outright (`kill -9`, a crash) marks nothing on the way out; the startup sweep does it the next time.
+
 ### Background crawls
 
 A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the [API](#api) saves the investigation, answers at once with its id, and leaves the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going.
@@ -507,14 +551,16 @@ const runner = createCrawlRunner({ db, onEvent })
 await runner.submit({ url, depth })  // { accepted: true, id, status, queuePosition } or { accepted: false, reason }
 runner.progressOf(id)                // { queuePosition, pagesFetched, pagesWaiting, maxPages }, or null
 await runner.idle()                  // nothing running or waiting
+runner.stop()                        // for shutting down: empties the line, turns away new submits
 ```
 
 - **One crawl at a time, first come first served.** The others wait in line (`queuePosition` 1 is next). Two crawls at once could both visit the same site, and the [rate limiter](#rate-limiting) isn't built for that: both would wait their second, then ask the site at the same moment. One at a time, with **one rate limiter shared by every crawl**, keeps every site's second between requests, even when one crawl starts right after another finished on the same site. Each crawl still reads robots.txt fresh. With real crawls taking 5–22 s ([Speed](#speed)), a short line is fine at this size; the way to more is a per-host lock in the rate limiter, so 2–3 crawls could share it.
-- **The line has a limit**: 5 waiting crawls, not counting the running one. A submit beyond that saves nothing and is turned away with a reason (the API will answer `503`). A submit claims its spot before it waits for its row to be saved, so two submits at the same moment can't both take the last one.
+- **The line has a limit**: 5 waiting crawls, not counting the running one. A submit beyond that saves nothing and is turned away with a reason (the API answers `503`). A submit claims its spot before it waits for its row to be saved, so two submits at the same moment can't both take the last one.
 - **Visitors choose the url and the depth, nothing else.** Every crawl gets the same page cap and time limit (25 pages, 90 s).
 - **Progress lives in memory**: the line, and how many pages the running crawl has fetched and has waiting. The crawl itself only exists in this process too, so if the server stops, nothing is lost that isn't lost anyway; the database still says `queued` or `running`, and those are marked `interrupted` when the server starts again.
 - **A crawl that goes wrong never stops the line.** If the crawl throws, or saving it fails, the investigation is marked `failed` with stop reason `error`, the error is reported through `onEvent`, and the next crawl starts. Otherwise one bad crawl would leave every later one `queued` forever.
-- **The runner prints nothing.** It reports `started`, `finished` and `error` events through `onEvent`, and the server will turn them into log lines. A log callback that throws is ignored, for the same reason.
+- **`stop()` is for a server shutting down.** It empties the line and turns every submit away ("The server is shutting down"), so no new crawl starts. The running crawl carries on, since `crawl()` can't be told to stop part way; the server marks what's left `interrupted` on its way out.
+- **The runner prints nothing.** It reports `started`, `finished` and `error` events through `onEvent`, and the server turns them into log lines ([Running the server](#running-the-server)). A log callback that throws is ignored, for the same reason.
 
 The tests hold a crawl part way through (a fake `getHtml` that only answers when the test says) to check the line, the progress numbers, and that two requests are never in progress at once. One test submits a crawl at each of 40 moments while the previous one is finishing, to check the loop never misses a crawl that arrives just as it's stopping.
 
@@ -553,6 +599,7 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 ```
 src/
 ├── cli.js                 entry point: reads articles, crawls (--depth), saves (--save), lists and shows saved investigations
+├── serve.js               entry point for the web API (npm run serve): settings, startup sweep, log lines, stopping on Ctrl+C
 ├── crawl/
 │   ├── crawler.js         breadth-first crawl: depth, page cap, time limit, redirects, links between pages
 │   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)
@@ -585,13 +632,15 @@ src/
 │   ├── api.js             the web API: routes, the three endpoints, error answers
 │   ├── httpJson.js        reads a request's JSON body safely, sends JSON answers, HttpError
 │   ├── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
-│   └── requestValidation.js  checks what visitors send: the url and depth, and investigation ids
+│   ├── requestValidation.js  checks what visitors send: the url and depth, and investigation ids
+│   └── serverConfig.js    reads the server's settings (PORT, HOST, CLAIMTRACE_DB) from environment variables
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
 │   └── resolveUrl.js      relative href -> absolute url
 └── output/
     ├── consolePrinter.js  readable terminal output
-    └── jsonWriter.js      saves a crawl as a JSON file (--json)
+    ├── jsonWriter.js      saves a crawl as a JSON file (--json)
+    └── serverLog.js       the server's log lines
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
@@ -621,6 +670,8 @@ examples/articles.txt      sample articles
 - **Background crawl limits:**
   - One crawl runs at a time, so a visitor may wait behind others (at most 5 in line).
   - The line and the progress are kept in memory, so a restart ends every queued and running crawl (they're marked `interrupted`, not run again).
+  - Stopping the server ends the running crawl too, and none of its pages are kept: `crawl()` can't be told to stop part way and hand back what it has. Letting it take a stop signal (an `AbortSignal`) would fix that.
+  - Every request is logged, so a page asking for progress every second adds a line a second while a crawl runs.
   - `pagesWaiting` runs one page behind: `crawl()` counts the links waiting as each page is recorded, before that page's own links are added.
   - Saved investigations can't be deleted from the command line yet (the `sqlite3` tool can, and deleting an investigation removes its pages and links).
   - A `--json` file can't be loaded into the database. That was left out until it's needed, possibly for the demo investigations in Milestone 10.

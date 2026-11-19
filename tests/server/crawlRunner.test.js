@@ -330,3 +330,41 @@ test('a crawl submitted at any moment while the last one is finishing still runs
     await closeDatabase(db)
   }
 })
+
+test('stop() empties the line and turns away new crawls, while the running one carries on and is saved', async () => {
+  const gate = gatedGetHtml(fakeWeb)
+  const { db, runner, events } = await newRunner({ crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
+  await runner.submit({ url: A_START, depth: 1 }) // running
+  await runner.submit({ url: C_START, depth: 1 }) // waiting
+  await gate.requested()
+
+  runner.stop()
+
+  assert.equal(runner.progressOf(2), null, 'the waiting crawl is out of the line')
+  assert.deepEqual(await runner.submit({ url: C_START, depth: 1 }), {
+    accepted: false, reason: 'The server is shutting down. Try again in a minute.'
+  })
+  assert.equal((await listInvestigations(db)).length, 2, 'nothing saved for the crawl turned away')
+
+  await letEverythingThrough(gate, runner)
+  assert.equal(await statusOf(db, 1), 'done', 'the running crawl finished and was saved')
+  assert.equal(await statusOf(db, 2), 'queued', 'the one taken out of the line never ran: the server marks it')
+  assert.deepEqual(events.filter(event => event.type === 'started').map(event => event.id), [1])
+
+  assert.equal(await markUnfinishedInterrupted(db), 1)
+  assert.equal((await loadCrawl(db, 2)).investigation.stopReason, 'interrupted')
+  await closeDatabase(db)
+})
+
+test('a submit that was saving its row when stop() came is turned away, and its row is left for the server to mark', async () => {
+  const { db, runner, events } = await newRunner()
+
+  const submitting = runner.submit({ url: A_START, depth: 1 }) // runs up to its await: the row is saved
+  runner.stop()
+  assert.deepEqual(await submitting, { accepted: false, reason: 'The server is shutting down. Try again in a minute.' })
+
+  await runner.idle()
+  assert.deepEqual(events, [], 'its crawl never started')
+  assert.equal(await statusOf(db, 1), 'queued')
+  await closeDatabase(db)
+})

@@ -11,7 +11,8 @@
     "demo": "node --disable-warning=ExperimentalWarning src/cli.js --cache --file examples/articles.txt",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "test:coverage": "node --disable-warning=ExperimentalWarning --test --experimental-test-coverage",
-    "cache:clear": "node -e \"require('fs').rmSync('.cache', { recursive: true, force: true })\""
+    "cache:clear": "node -e \"require('fs').rmSync('.cache', { recursive: true, force: true })\"",
+    "serve": "node --disable-warning=ExperimentalWarning src/serve.js"
   },
   "engines": {
     "node": ">=22.13"

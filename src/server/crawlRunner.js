@@ -23,11 +23,15 @@ Everything is kept in memory in this one process: the line, and how
 far the running crawl has got. If the server stops, a crawl stops
 with it; the database still says queued or running, and the server
 marks those interrupted when it starts again (markUnfinishedInterrupted).
+A server told to stop calls stop() first, so no new crawl starts while
+it shuts down, and marks them itself on the way out.
 *************************************************************/
 
 export const RUNNER_LIMITS = Object.freeze({
   maxWaiting: 5 // crawls that can wait in line, not counting the one running
 })
+
+const SHUTTING_DOWN = 'The server is shutting down. Try again in a minute.'
 
 /*************************************************************
 createCrawlRunner({ db, maxWaiting, limits, crawlOptions, crawl, now, onEvent })
@@ -54,7 +58,7 @@ IN:  db           - database handle from openDatabase
                       { type: 'started', id, url }
                       { type: 'finished', id, status, pages }
                       { type: 'error', id, error }
-OUT: { submit, progressOf, idle }
+OUT: { submit, progressOf, idle, stop }
 *************************************************************/
 export function createCrawlRunner ({
   db,
@@ -73,6 +77,7 @@ export function createCrawlRunner ({
   let claimed = 0 //     spots in line taken by submits still saving their row
   let running = false // true while the loop is working through the line
   let loop = null //     the loop's promise, for idle()
+  let stopping = false // true once stop() has been called
 
   // A log line that throws mustn't stop the crawls, so onEvent's errors are ignored
   const report = event => {
@@ -93,8 +98,13 @@ export function createCrawlRunner ({
   OUT: { accepted: true, id, status, queuePosition } - queuePosition is
          1 for the next in line, null when it's running already
        { accepted: false, reason } - the line is full; nothing was saved
+       { accepted: false, reason } - the runner has been stopped. Nothing
+         was saved, unless stop() came while this submit was saving its
+         row: that row stays queued, for the stopping server to mark
+         interrupted with the rest
   *************************************************************/
   async function submit ({ url, depth }) {
+    if (stopping) return { accepted: false, reason: SHUTTING_DOWN }
     // The spot is claimed BEFORE the await below: while one submit waits for
     // its row to be saved, another can run, and it must see this spot as taken
     if (waiting.length + claimed >= maxWaiting) {
@@ -111,6 +121,8 @@ export function createCrawlRunner ({
     } finally {
       claimed-- // the spot is either in waiting now, or wasn't needed after all
     }
+    // stop() may have come while the row was being saved: it stays queued
+    if (stopping) return { accepted: false, reason: SHUTTING_DOWN }
 
     waiting.push({ id, url, depth })
     startLoop()
@@ -203,5 +215,20 @@ export function createCrawlRunner ({
     }
   }
 
-  return { submit, progressOf, idle }
+  /*************************************************************
+  stop()
+  Functionality: For a server that's shutting down. Empties the line
+    and turns away every submit from now on, so no new crawl starts.
+    The running crawl isn't stopped: crawl() can't be told to stop
+    part way. It carries on, and is saved as usual if it finishes
+    before the server is gone. The crawls taken out of the line stay
+    queued in the database; the server marks them interrupted
+    (markUnfinishedInterrupted) before it exits.
+  *************************************************************/
+  function stop () {
+    stopping = true
+    waiting.length = 0
+  }
+
+  return { submit, progressOf, idle, stop }
 }
