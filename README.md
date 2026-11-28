@@ -106,7 +106,8 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
 - **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
 - **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls, `--json`, and saving and showing investigations (a crawl saved in one run is shown by the next).
-- **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. The page's files are tested against a temp `public/` folder with a secret file beside it that no request may reach. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
+- **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. The page's files are tested against a temp `public/` folder with a secret file beside it that no request may reach.
+- **The graph page** (`tests/public/`): the graph model, imported straight from `public/`, and a check that the made-up investigation has the real models' fields and could have come from a real crawl. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
 
 The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
@@ -723,6 +724,18 @@ The graph page (Milestone 6) is plain HTML, JavaScript and CSS in `public/`, sen
 - Anything that isn't sent is the same JSON `404` as a missing file, so an answer never says what's on the server's disk. Paths under `/api` are never looked for in `public/`, so a mistyped API path is still the API's `404`.
 - Files are sent with `Cache-Control: no-cache` (the browser may keep a copy but must check it's current before using it) and `nosniff`.
 
+### The graph page's data
+
+Until Milestone 7 connects the page to real crawls, it draws a **made-up investigation**, `public/demo/fake-investigation.json`: a story about a bridge closing in an invented town, on reserved `.example` addresses, so no real page or quote is in the repo. It's exactly what `GET /api/investigations/:id` returns for a finished crawl, and the page loads it the same way, with `fetch()`, so connecting the real thing only changes the address.
+
+Its 16 pages are chosen so the graph has every case to show: each fetch status (a 403, a timeout, a social post and a pdf out of scope, a page blocked by robots.txt, an image, a topic page with no article), pages that loaded but have no date, dates from different sources, a page two others link to, a depth-1 page linking another, and an oldest page from 2019. `tests/public/fakeInvestigation.test.js` checks it could have come from a real crawl: the same fields as the models in `src/models/` (so a field added there fails the test until it's added here), pages in breadth-first order with the start page first, `pagesFetched` matching the pages, no title or date on pages that weren't downloaded, every link between two pages and its link text in its sentence.
+
+**From data to graph** (`public/graph/graphModel.js`). Plain functions with no page elements or D3, so the tests import them straight from `public/`:
+
+- `toGraph({ pages, links })` gives one **node** per page (keyed by its url; the start page is `pages[0]`) and one **edge** per link. A page with no title is labeled by its url, and one with no site name by its host name, but its `title` stays `null` so the page can say so. A date that's missing or can't be read is `null`, never guessed, and then it has no date source. `reached` is false for pages that weren't downloaded, which the graph greys out; it follows the same rule as `wasFetched` in `src/models/page.js`, and a test checks the two agree for every status. A link to a url that isn't one of the pages throws, since the API never sends one.
+- `dateExtent(nodes)` is the oldest and newest date, which the date axis has to cover (widened by a day each side if there's only one date), or `null` when no page has a date.
+- `summarize(graph)` counts what the status line shows: "16 pages (10 reached) and 17 links. Dated from 2 May 2019 to 12 Oct 2026; 9 pages have no date."
+
 ### Running the server
 
 `npm run serve` starts the API and the page (`src/serve.js`), at http://127.0.0.1:3000 by default, and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
@@ -855,7 +868,10 @@ src/
     ├── consolePrinter.js  readable terminal output
     ├── jsonWriter.js      saves a crawl as a JSON file (--json)
     └── serverLog.js       the server's log lines
-public/                    the graph page: index.html, app.js, style.css (plain files, no build step)
+public/                    the graph page (plain files, no build step)
+├── index.html, app.js, style.css
+├── graph/graphModel.js   pages and links -> nodes and edges, the date range (no page elements or D3)
+└── demo/fake-investigation.json  made-up investigation in the API's shape, drawn until Milestone 7
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles

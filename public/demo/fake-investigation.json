@@ -1,0 +1,364 @@
+{
+  "investigation": {
+    "id": 1,
+    "startUrl": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+    "maxDepth": 2,
+    "maxPages": 25,
+    "timeLimitMs": 90000,
+    "status": "done",
+    "startedAt": "2026-11-20T15:00:00.000Z",
+    "finishedAt": "2026-11-20T15:00:14.200Z",
+    "pagesFetched": 13,
+    "unfollowed": 0,
+    "waitedMs": 7800,
+    "stopReason": "complete"
+  },
+  "progress": null,
+  "pages": [
+    {
+      "url": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "requestedUrl": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "depth": 0,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Old Mill Bridge closes after inspectors find corroded beams",
+      "titleSource": "schema:headline",
+      "siteName": "The Exampleton Ledger",
+      "author": "Dana Ruiz",
+      "date": "2026-10-12T14:30:00.000Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://x.com/ExampletonCity/status/1234567890",
+      "requestedUrl": "https://x.com/ExampletonCity/status/1234567890",
+      "depth": 1,
+      "fetchStatus": "outOfScope",
+      "statusCode": null,
+      "error": "Out of scope: social media (x.com), not fetched",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://citygov.example/news/old-mill-bridge-closure",
+      "requestedUrl": "https://citygov.example/news/old-mill-bridge-closure",
+      "depth": 1,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "City closes Old Mill Bridge to all traffic",
+      "titleSource": "og:title",
+      "siteName": "City of Exampleton",
+      "author": null,
+      "date": "2026-10-11T09:00:00.000Z",
+      "dateSource": "meta:article:published_time"
+    },
+    {
+      "url": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "requestedUrl": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "depth": 1,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Old Mill Bridge: 2026 inspection summary",
+      "titleSource": "schema:headline",
+      "siteName": "City of Exampleton",
+      "author": null,
+      "date": "2026-09-30T16:00:00.000Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://citygov.example/files/old-mill-bridge-inspection-2024.pdf",
+      "requestedUrl": "https://citygov.example/files/old-mill-bridge-inspection-2024.pdf",
+      "depth": 2,
+      "fetchStatus": "outOfScope",
+      "statusCode": null,
+      "error": "Out of scope: pdf, not fetched",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "requestedUrl": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "depth": 1,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Neighbors warned about the Old Mill Bridge for years",
+      "titleSource": "schema:headline",
+      "siteName": "River Watch",
+      "author": "Sam Okafor",
+      "date": "2026-10-11T18:20:00.000Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://statedot.example/bridges/condition-ratings",
+      "requestedUrl": "https://statedot.example/bridges/condition-ratings",
+      "depth": 1,
+      "fetchStatus": "failed",
+      "statusCode": 403,
+      "error": "Response failed: 403 Forbidden",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://slowtimes.example/local/old-mill-bridge-traffic",
+      "requestedUrl": "https://slowtimes.example/local/old-mill-bridge-traffic",
+      "depth": 1,
+      "fetchStatus": "timedOut",
+      "statusCode": null,
+      "error": "Timed out after 10 s",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://archive-news.example/2018/bridge-weight-limit",
+      "requestedUrl": "https://archive-news.example/2018/bridge-weight-limit",
+      "depth": 1,
+      "fetchStatus": "blockedByRobots",
+      "statusCode": null,
+      "error": "Blocked by robots.txt (Disallow: /), not fetched",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://ledger.example/topics/infrastructure",
+      "requestedUrl": "https://ledger.example/topics/infrastructure",
+      "depth": 1,
+      "fetchStatus": "noArticle",
+      "statusCode": 200,
+      "error": null,
+      "title": "Infrastructure - The Exampleton Ledger",
+      "titleSource": "title",
+      "siteName": "The Exampleton Ledger",
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://ledger.example/photos/old-mill-bridge-barriers.jpg",
+      "requestedUrl": "https://ledger.example/photos/old-mill-bridge-barriers.jpg",
+      "depth": 1,
+      "fetchStatus": "notHtml",
+      "statusCode": 200,
+      "error": "Not a web page: image/jpeg",
+      "title": null,
+      "titleSource": null,
+      "siteName": null,
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://citygov.example/departments/public-works",
+      "requestedUrl": "https://citygov.example/departments/public-works",
+      "depth": 2,
+      "fetchStatus": "noArticle",
+      "statusCode": 200,
+      "error": null,
+      "title": "Public Works Department",
+      "titleSource": "h1",
+      "siteName": "City of Exampleton",
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://ledger.example/2025/06/18/council-delays-bridge-repairs",
+      "requestedUrl": "https://ledger.example/2025/06/18/council-delays-bridge-repairs",
+      "depth": 2,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Council delays Old Mill Bridge repairs to 2027",
+      "titleSource": "schema:headline",
+      "siteName": "The Exampleton Ledger",
+      "author": "Dana Ruiz",
+      "date": "2025-06-18T20:05:00.000Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://citygov.example/council/minutes/2024-03-14",
+      "requestedUrl": "https://citygov.example/council/minutes/2024-03-14",
+      "depth": 2,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "City Council minutes, March 14, 2024",
+      "titleSource": "h1",
+      "siteName": "City of Exampleton",
+      "author": null,
+      "date": "2024-03-14T00:00:00.000Z",
+      "dateSource": "meta:dc.date"
+    },
+    {
+      "url": "https://engineering.example/guides/steel-bridge-corrosion",
+      "requestedUrl": "https://engineering.example/guides/steel-bridge-corrosion",
+      "depth": 2,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "How corrosion weakens steel bridges",
+      "titleSource": "h1",
+      "siteName": "engineering.example",
+      "author": null,
+      "date": null,
+      "dateSource": null
+    },
+    {
+      "url": "https://riverwatch.example/2019/05/rust-under-old-mill-bridge",
+      "requestedUrl": "https://riverwatch.example/2019/05/rust-under-old-mill-bridge",
+      "depth": 2,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "Rust spotted under Old Mill Bridge, residents say",
+      "titleSource": "schema:headline",
+      "siteName": "River Watch",
+      "author": "Sam Okafor",
+      "date": "2019-05-02T12:00:00.000Z",
+      "dateSource": "schema:datePublished"
+    }
+  ],
+  "links": [
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://citygov.example/news/old-mill-bridge-closure",
+      "linkText": "closed the bridge",
+      "contextSentence": "The city closed the bridge to all traffic on Sunday morning.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "linkText": "inspection summary",
+      "contextSentence": "According to the inspection summary, two support beams have lost a third of their steel to rust.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "linkText": "have warned for years",
+      "contextSentence": "Residents along the river have warned for years that the bridge was in poor shape.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://statedot.example/bridges/condition-ratings",
+      "linkText": "condition ratings",
+      "contextSentence": "The state's condition ratings have listed the bridge as poor since 2021.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://slowtimes.example/local/old-mill-bridge-traffic",
+      "linkText": "detours",
+      "contextSentence": "Drivers should expect detours of up to 20 minutes, the Slow Times reported.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://x.com/ExampletonCity/status/1234567890",
+      "linkText": "posted",
+      "contextSentence": "The city posted the closure notice shortly after 9 a.m.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://archive-news.example/2018/bridge-weight-limit",
+      "linkText": "a weight limit",
+      "contextSentence": "Trucks have been banned from the bridge since a weight limit was set in 2018.",
+      "isInternal": false
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://ledger.example/topics/infrastructure",
+      "linkText": "infrastructure coverage",
+      "contextSentence": "Read more of the Ledger's infrastructure coverage.",
+      "isInternal": true
+    },
+    {
+      "source": "https://ledger.example/2026/10/12/old-mill-bridge-closes",
+      "target": "https://ledger.example/photos/old-mill-bridge-barriers.jpg",
+      "linkText": "barriers",
+      "contextSentence": "Crews put up barriers at both ends of the bridge on Sunday.",
+      "isInternal": true
+    },
+    {
+      "source": "https://citygov.example/news/old-mill-bridge-closure",
+      "target": "https://citygov.example/departments/public-works",
+      "linkText": "Public Works Department",
+      "contextSentence": "Questions can be sent to the Public Works Department.",
+      "isInternal": true
+    },
+    {
+      "source": "https://citygov.example/news/old-mill-bridge-closure",
+      "target": "https://ledger.example/2025/06/18/council-delays-bridge-repairs",
+      "linkText": "postponed last year",
+      "contextSentence": "Repairs were postponed last year to fit the 2027 budget.",
+      "isInternal": false
+    },
+    {
+      "source": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "target": "https://citygov.example/files/old-mill-bridge-inspection-2024.pdf",
+      "linkText": "2024 inspection",
+      "contextSentence": "The 2024 inspection found surface rust on four beams.",
+      "isInternal": true
+    },
+    {
+      "source": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "target": "https://citygov.example/council/minutes/2024-03-14",
+      "linkText": "approved a repair plan",
+      "contextSentence": "The council approved a repair plan in March 2024.",
+      "isInternal": true
+    },
+    {
+      "source": "https://citygov.example/reports/old-mill-bridge-inspection-2026",
+      "target": "https://engineering.example/guides/steel-bridge-corrosion",
+      "linkText": "Section loss",
+      "contextSentence": "Section loss of this size reduces how much weight a beam can carry.",
+      "isInternal": false
+    },
+    {
+      "source": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "target": "https://citygov.example/news/old-mill-bridge-closure",
+      "linkText": "The city's announcement",
+      "contextSentence": "The city's announcement came three days after the inspection report was filed.",
+      "isInternal": false
+    },
+    {
+      "source": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "target": "https://riverwatch.example/2019/05/rust-under-old-mill-bridge",
+      "linkText": "first reported the rust",
+      "contextSentence": "River Watch first reported the rust in 2019, after a reader sent photos.",
+      "isInternal": true
+    },
+    {
+      "source": "https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge",
+      "target": "https://citygov.example/council/minutes/2024-03-14",
+      "linkText": "Meeting minutes",
+      "contextSentence": "Meeting minutes show residents raised the bridge at three council meetings.",
+      "isInternal": false
+    }
+  ]
+}

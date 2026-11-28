@@ -1,0 +1,157 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { toGraph, parseDate, hostName, shortUrl, dateExtent, summarize, REACHED_STATUSES } from '../../public/graph/graphModel.js'
+import { createPage, FETCH_STATUS, wasFetched } from '../../src/models/page.js'
+import { createLink } from '../../src/models/link.js'
+
+// The graph page's model is plain JavaScript with no page or D3 in it, so these
+// tests import it straight from public/. The pages and links are built with the
+// real models, so they have exactly the fields the API sends.
+
+const START = 'https://www.ledger.example/2026/10/12/story'
+const page = (url, fetchStatus, metadata = {}, depth = 1) => createPage({ url, depth, fetchStatus, metadata })
+
+test('every page becomes a node, keyed by its url, in the same order; only pages[0] is the start', () => {
+  const pages = [
+    page(START, FETCH_STATUS.OK, { title: 'Start', siteName: 'The Ledger', date: '2026-10-12T14:30:00.000Z', dateSource: 'schema:datePublished' }, 0),
+    page('https://citygov.example/news', FETCH_STATUS.OK, { title: 'City news' })
+  ]
+  const { nodes } = toGraph({ pages, links: [] })
+
+  assert.deepEqual(nodes.map(node => node.id), [START, 'https://citygov.example/news'])
+  assert.deepEqual(nodes[0], {
+    id: START,
+    url: START,
+    title: 'Start',
+    label: 'Start',
+    site: 'The Ledger',
+    date: new Date('2026-10-12T14:30:00.000Z'),
+    dateSource: 'schema:datePublished',
+    depth: 0,
+    status: 'ok',
+    reached: true,
+    error: null,
+    isStart: true
+  })
+  assert.equal(nodes[1].isStart, false)
+})
+
+test('a page with no title or site name is labeled by its url and host name, but its title stays null', () => {
+  const { nodes } = toGraph({ pages: [page('https://www.statedot.example/bridges/ratings/', FETCH_STATUS.FAILED)], links: [] })
+  assert.equal(nodes[0].title, null)
+  assert.equal(nodes[0].label, 'statedot.example/bridges/ratings')
+  assert.equal(nodes[0].site, 'statedot.example')
+})
+
+test('only pages that were downloaded count as reached, exactly as wasFetched in src/models decides', () => {
+  for (const status of Object.values(FETCH_STATUS)) {
+    const { nodes } = toGraph({ pages: [page(START, status)], links: [] })
+    assert.equal(nodes[0].reached, wasFetched({ fetchStatus: status }), status)
+  }
+  assert.deepEqual([...REACHED_STATUSES].sort(), Object.values(FETCH_STATUS).filter(status => wasFetched({ fetchStatus: status })).sort())
+})
+
+test('a missing or unreadable date is null, never guessed, and then it has no date source', () => {
+  const { nodes } = toGraph({
+    pages: [
+      page('https://a.example/1', FETCH_STATUS.OK, { date: null }),
+      page('https://a.example/2', FETCH_STATUS.OK, { date: 'not a date', dateSource: 'meta:Date' })
+    ],
+    links: []
+  })
+  for (const node of nodes) {
+    assert.equal(node.date, null, node.id)
+    assert.equal(node.dateSource, null, node.id)
+  }
+})
+
+test('parseDate reads ISO dates and gives null for anything else', () => {
+  assert.deepEqual(parseDate('2019-05-02T12:00:00.000Z'), new Date(Date.UTC(2019, 4, 2, 12)))
+  assert.deepEqual(parseDate('2024-03-14'), new Date(Date.UTC(2024, 2, 14)))
+  for (const text of [null, undefined, '', 'yesterday', '2024-13-45', 1715000000000]) {
+    assert.equal(parseDate(text), null, String(text))
+  }
+})
+
+test('hostName and shortUrl drop https:// and www., and leave text that isn\'t a url as it is', () => {
+  assert.equal(hostName('https://www.ledger.example/a'), 'ledger.example')
+  assert.equal(hostName('https://news.ledger.example/a'), 'news.ledger.example')
+  assert.equal(shortUrl('https://www.ledger.example/topics/x/'), 'ledger.example/topics/x')
+  assert.equal(shortUrl('https://ledger.example/'), 'ledger.example')
+  assert.equal(hostName('not a url'), 'not a url')
+  assert.equal(shortUrl('not a url'), 'not a url')
+})
+
+test('every link becomes an edge with its text and sentence, identified by its two ends', () => {
+  const pages = [page(START, FETCH_STATUS.OK, {}, 0), page('https://citygov.example/news', FETCH_STATUS.OK)]
+  const links = [createLink(START, 'https://citygov.example/news', 'closed the bridge', 'The city closed the bridge.', false)]
+  const { edges } = toGraph({ pages, links })
+  assert.deepEqual(edges, [{
+    id: `${START} -> https://citygov.example/news`,
+    source: START,
+    target: 'https://citygov.example/news',
+    linkText: 'closed the bridge',
+    contextSentence: 'The city closed the bridge.',
+    isInternal: false
+  }])
+})
+
+test('a link to or from a url that isn\'t one of the pages throws, naming it', () => {
+  const pages = [page(START, FETCH_STATUS.OK, {}, 0)]
+  assert.throws(() => toGraph({ pages, links: [createLink(START, 'https://missing.example/', 'x', 'x', false)] }), /isn't one of the pages: https:\/\/missing\.example\//)
+  assert.throws(() => toGraph({ pages, links: [createLink('https://missing.example/', START, 'x', 'x', false)] }), /isn't one of the pages: https:\/\/missing\.example\//)
+})
+
+test('two pages with the same url throw', () => {
+  const pages = [page(START, FETCH_STATUS.OK, {}, 0), page(START, FETCH_STATUS.OK)]
+  assert.throws(() => toGraph({ pages, links: [] }), /appears twice/)
+})
+
+test('dateExtent is the oldest and newest date, ignoring pages without one', () => {
+  const { nodes } = toGraph({
+    pages: [
+      page('https://a.example/1', FETCH_STATUS.OK, { date: '2026-10-12T14:30:00.000Z' }),
+      page('https://a.example/2', FETCH_STATUS.FAILED),
+      page('https://a.example/3', FETCH_STATUS.OK, { date: '2019-05-02T12:00:00.000Z' }),
+      page('https://a.example/4', FETCH_STATUS.OK, { date: '2024-03-14T00:00:00.000Z' })
+    ],
+    links: []
+  })
+  assert.deepEqual(dateExtent(nodes), [new Date('2019-05-02T12:00:00.000Z'), new Date('2026-10-12T14:30:00.000Z')])
+})
+
+test('dateExtent with a single date (or several the same) widens it by a day each side; with none it\'s null', () => {
+  const day = '2026-10-12T00:00:00.000Z'
+  const one = toGraph({ pages: [page('https://a.example/1', FETCH_STATUS.OK, { date: day }), page('https://a.example/2', FETCH_STATUS.OK, { date: day })], links: [] })
+  assert.deepEqual(dateExtent(one.nodes), [new Date('2026-10-11T00:00:00.000Z'), new Date('2026-10-13T00:00:00.000Z')])
+
+  const none = toGraph({ pages: [page('https://a.example/1', FETCH_STATUS.FAILED)], links: [] })
+  assert.equal(dateExtent(none.nodes), null)
+  assert.equal(dateExtent([]), null)
+})
+
+test('summarize counts pages, links, reached and dated pages, and gives the date range', () => {
+  const graph = toGraph({
+    pages: [
+      page(START, FETCH_STATUS.OK, { date: '2026-10-12T14:30:00.000Z' }, 0),
+      page('https://a.example/old', FETCH_STATUS.OK, { date: '2019-05-02T12:00:00.000Z' }),
+      page('https://a.example/undated', FETCH_STATUS.NO_ARTICLE),
+      page('https://a.example/failed', FETCH_STATUS.FAILED)
+    ],
+    links: [createLink(START, 'https://a.example/old', 'x', 'x', false)]
+  })
+  assert.deepEqual(summarize(graph), {
+    pages: 4,
+    links: 1,
+    reached: 3,
+    dated: 2,
+    undated: 2,
+    oldest: new Date('2019-05-02T12:00:00.000Z'),
+    newest: new Date('2026-10-12T14:30:00.000Z')
+  })
+
+  const undated = summarize(toGraph({ pages: [page(START, FETCH_STATUS.FAILED, {}, 0)], links: [] }))
+  assert.equal(undated.oldest, null)
+  assert.equal(undated.newest, null)
+  assert.equal(undated.dated, 0)
+})
