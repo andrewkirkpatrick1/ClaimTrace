@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–5 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–5 of 10 done, Milestone 6 (the graph page) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -106,7 +106,7 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 - **Fetching** (`tests/fetch/`) runs against a local web server started by the tests: redirects, 403/404/500 responses, unreachable sites, the User-Agent header and the cache.
 - **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
 - **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls, `--json`, and saving and showing investigations (a crawl saved in one run is shown by the next).
-- **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
+- **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. The page's files are tested against a temp `public/` folder with a secret file beside it that no request may reach. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
 
 The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
@@ -705,11 +705,27 @@ How the pieces fit together on the server: [API sequence diagram](docs/diagrams/
 
 #### Not there yet
 
-A limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and the web page itself, which comes in Milestone 7 from this same server (so it needs no CORS).
+A limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and a page that uses the API, which comes in Milestone 7. The page is already sent by this same server ([The page's files](#the-pages-files)), so its requests to the API need no CORS.
+
+### The page's files
+
+The graph page (Milestone 6) is plain HTML, JavaScript and CSS in `public/`, sent by the same server as the API (`src/server/staticFiles.js`). One server for both means the page's requests to `/api/...` go back to the address the page came from, which browsers allow without any CORS setup.
+
+| Request | Answer |
+|---|---|
+| `GET /` | `public/index.html`, the page |
+| `GET /app.js`, `GET /graph/draw.js`, ... | the file at that path in `public/` |
+| `GET /vendor/d3.min.js` | [D3](https://d3js.org), from `node_modules/d3/dist/` |
+
+- **Libraries come from npm, through our server**, not a CDN: the version is the one in `package-lock.json`, it works offline and in tests, and visitors' browsers never contact anyone else. Only the files listed in `VENDOR_FILES` can be asked for; nothing else in `node_modules` is reachable.
+- **The path is the visitor's text, so it's checked before any file is opened** (`resolvePublicFile`). It's percent-decoded, and refused if it holds a NUL byte or any part starting with a dot: that covers `..` (the folder above) however it's written (`/../`, `%2e%2e`, `..%2f`, `..%5c`), and hidden files like `.DS_Store`. The file it names must then be inside `public/`, comparing whole folder names (so `public-old/` doesn't count). The tests try each of these against a real server with a secret file next to `public/`.
+- **Only known types are sent** (`.html`, `.js`, `.css`, `.json`, `.svg`, `.png`, `.ico`), each with its `Content-Type`. A stray backup or notes file in `public/` is never sent.
+- Anything that isn't sent is the same JSON `404` as a missing file, so an answer never says what's on the server's disk. Paths under `/api` are never looked for in `public/`, so a mistyped API path is still the API's `404`.
+- Files are sent with `Cache-Control: no-cache` (the browser may keep a copy but must check it's current before using it) and `nosniff`.
 
 ### Running the server
 
-`npm run serve` starts the API (`src/serve.js`) and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
+`npm run serve` starts the API and the page (`src/serve.js`), at http://127.0.0.1:3000 by default, and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
 
 | Variable | Default | |
 |---|---|---|
@@ -796,7 +812,7 @@ The version comes from `package.json`, and the link from its `homepage` field (l
 ```
 src/
 ├── cli.js                 entry point: reads articles, crawls (--depth), saves (--save), lists and shows saved investigations
-├── serve.js               entry point for the web API (npm run serve): settings, startup sweep, log lines, stopping on Ctrl+C
+├── serve.js               entry point for the web API and page (npm run serve): settings, startup sweep, log lines, stopping on Ctrl+C
 ├── crawl/
 │   ├── crawler.js         breadth-first crawl: depth, page cap, time limit, redirects, links between pages
 │   ├── scope.js           which links are out of scope (social media, pdfs, paper sites)
@@ -826,10 +842,11 @@ src/
 │   ├── schema.sql         the tables: investigations, pages, links
 │   └── investigationStore.js  saves crawl results and reads them back (saveCrawl; addInvestigation, markRunning, finishCrawl, failInvestigation, markUnfinishedInterrupted for background crawls; loadCrawl, listInvestigations)
 ├── server/
-│   ├── api.js             the web API: routes, the three endpoints, error answers
+│   ├── api.js             the web server: routes, the three API endpoints, the page's files, error answers
 │   ├── httpJson.js        reads a request's JSON body safely, sends JSON answers, HttpError
 │   ├── crawlRunner.js     runs crawls in the background, one at a time, and reports their progress
 │   ├── requestValidation.js  checks what visitors send: the url and depth, and investigation ids
+│   ├── staticFiles.js     sends the page's files from public/ and libraries from node_modules (/vendor/), keeping every path inside them
 │   └── serverConfig.js    reads the server's settings (PORT, HOST, CLAIMTRACE_DB) from environment variables
 ├── url/
 │   ├── normalizeUrl.js    one standard form per url, so the same page compares equal
@@ -838,6 +855,7 @@ src/
     ├── consolePrinter.js  readable terminal output
     ├── jsonWriter.js      saves a crawl as a JSON file (--json)
     └── serverLog.js       the server's log lines
+public/                    the graph page: index.html, app.js, style.css (plain files, no build step)
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
@@ -887,7 +905,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
 | 4 | Save results to a database | ✅ Done |
 | 5 | API: start an investigation, get its graph as JSON | ✅ Done |
-| 6 | Draw an interactive graph from sample data | Planned |
+| 6 | Draw an interactive graph from sample data | In progress |
 | 7 | Connect front end and back end, with live progress | Planned |
 | 8 | Inspect panel, link context, "earliest found" marker | Planned |
 | 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned (tests started) |

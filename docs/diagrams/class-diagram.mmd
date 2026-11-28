@@ -184,9 +184,18 @@ classDiagram
         class api["api.js"] {
             <<module>>
             +RETRY_AFTER_SECONDS: 60
-            +createApiHandler(db, runner, onEvent) RequestHandler
-            +createApiServer(db, runner, onEvent) http.Server
-            -ROUTES: POST/GET /api/investigations, GET /api/investigations/:id
+            +createApiHandler(db, runner, onEvent, publicDir, vendorFiles) RequestHandler
+            +createApiServer(db, runner, onEvent, publicDir, vendorFiles) http.Server
+            -ROUTES: POST/GET /api/investigations, GET /api/investigations/:id, GET /vendor/:name, GET /*
+        }
+        class staticFiles["staticFiles.js"] {
+            <<module>>
+            +PUBLIC_DIR, VENDOR_FILES, CONTENT_TYPES
+            +resolvePublicFile(urlPath, publicDir) path | null
+            +isInsideFolder(folder, file) Boolean
+            +contentTypeOf(file) String | null
+            +readStaticFile(file, urlPath) Promise~Answer~
+            +sendBytes(res, status, bytes, headers)
         }
         class httpJson["httpJson.js"] {
             <<module>>
@@ -264,6 +273,8 @@ classDiagram
     api ..> requestValidation : check url, depth, id
     api ..> crawlRunner : submit, progressOf
     api ..> investigationStore : loadCrawl, listInvestigations
+    api ..> staticFiles : page files, /vendor/
+    staticFiles ..> httpJson : HttpError (404)
     crawlRunner ..> crawler : one crawl at a time
     crawlRunner ..> rateLimiter : one shared by every crawl
     crawlRunner ..> investigationStore : add, markRunning, finish, fail

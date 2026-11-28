@@ -1,0 +1,27 @@
+/* The graph page's styles */
+
+:root {
+  --text: #1f2328;
+  --muted: #59636e;
+  --background: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --background: #0d1117;
+  }
+}
+
+body {
+  margin: 0;
+  padding: 1rem;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--background);
+}
+
+#status {
+  color: var(--muted);
+}

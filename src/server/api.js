@@ -2,10 +2,12 @@ import http from 'node:http'
 import { HttpError, readJsonBody, sendJson } from './httpJson.js'
 import { validateInvestigationRequest, readInvestigationId } from './requestValidation.js'
 import { loadCrawl, listInvestigations } from '../db/investigationStore.js'
+import { PUBLIC_DIR, VENDOR_FILES, resolvePublicFile, readStaticFile, sendBytes, notFound } from './staticFiles.js'
 
 /*************************************************************
 API
-ClaimTrace's web API: three endpoints, all JSON.
+ClaimTrace's web server: the graph page's files (staticFiles.js),
+and the web API, three endpoints, all JSON.
 
   POST /api/investigations        start one: { "url": "...", "depth": 2 }
        -> 202 Accepted, Location: /api/investigations/7, { id, status, queuePosition }
@@ -40,17 +42,26 @@ throws an HttpError.
 The two investigations routes share a path, so they're told apart by
 method. A path that matches but with another method (DELETE, PUT...)
 gets 405 and an Allow header listing the methods it does take.
+
+Every other path is a file: /vendor/<name> a library from npm, and
+anything else outside /api/ a file in public/ (/ is the page itself).
+The page files' pattern leaves out /api/ and /vendor/, so no path is
+matched by two routes, and a mistyped API path is still a JSON 404.
 *************************************************************/
 const ROUTES = [
   { method: 'GET', pattern: /^\/api\/investigations$/, handler: listAll },
   { method: 'POST', pattern: /^\/api\/investigations$/, handler: startInvestigation },
-  { method: 'GET', pattern: /^\/api\/investigations\/([^/]+)$/, handler: showInvestigation }
+  { method: 'GET', pattern: /^\/api\/investigations\/([^/]+)$/, handler: showInvestigation },
+  { method: 'GET', pattern: /^\/vendor\/([^/]+)$/, handler: vendorFile },
+  // (?!...) "not followed by": any path, unless it starts /api or /vendor/
+  { method: 'GET', pattern: /^\/(?!api(\/|$)|vendor\/)/, handler: publicFile }
 ]
 
 /*************************************************************
-createApiHandler({ db, runner, onEvent })
+createApiHandler({ db, runner, onEvent, publicDir, vendorFiles })
 Functionality: Makes the function node:http calls for every request.
-  It finds the route, runs it and sends its answer. It never throws:
+  It finds the route, runs it and sends its answer: a file's bytes as
+  they are, anything else as JSON. It never throws:
   an HttpError becomes its status and message, and anything else (a
   bug, a database that fails) becomes a 500 saying only "Something
   went wrong on the server." The real error goes to onEvent, never to
@@ -63,9 +74,12 @@ IN:  db      - database handle from openDatabase
                for log lines (nothing here prints):
                  { type: 'request', method, path, status, ms }
                  { type: 'error', error }
+     publicDir   - folder the page's files are sent from (default
+                   public/ in the project; tests use their own)
+     vendorFiles - /vendor/<name> -> file (default VENDOR_FILES)
 OUT: async (req, res) => { ... }
 *************************************************************/
-export function createApiHandler ({ db, runner, onEvent = () => {} }) {
+export function createApiHandler ({ db, runner, onEvent = () => {}, publicDir = PUBLIC_DIR, vendorFiles = VENDOR_FILES }) {
   // A log line that throws mustn't break the answer
   const report = event => {
     try {
@@ -81,8 +95,9 @@ export function createApiHandler ({ db, runner, onEvent = () => {} }) {
 
     try {
       const { handler, params } = findRoute(req.method, path)
-      const { status, body, headers } = await handler({ req, params, db, runner })
-      sendJson(res, status, body, headers)
+      const { status, body, bytes, headers } = await handler({ req, path, params, db, runner, publicDir, vendorFiles })
+      if (bytes) sendBytes(res, status, bytes, headers)
+      else sendJson(res, status, body, headers)
     } catch (error) {
       sendError(res, error, report)
     }
@@ -150,6 +165,22 @@ async function showInvestigation ({ params: [idText], db, runner }) {
 
   const { investigation, pages, links } = saved
   return { status: 200, body: { investigation, progress: runner.progressOf(id), pages, links } }
+}
+
+// GET /vendor/<name>: a library file, only if it's listed in vendorFiles.
+// Object.hasOwn, not vendorFiles[name]: a name like "constructor" or
+// "__proto__" must not find something every object has.
+async function vendorFile ({ path, params: [name], vendorFiles }) {
+  if (!Object.hasOwn(vendorFiles, name)) throw notFound(path)
+  return readStaticFile(vendorFiles[name], path)
+}
+
+// GET /<anything else>: a file in publicDir, if the path names one there
+// (resolvePublicFile keeps it inside publicDir)
+async function publicFile ({ path, publicDir }) {
+  const file = resolvePublicFile(path, publicDir)
+  if (!file) throw notFound(path)
+  return readStaticFile(file, path)
 }
 
 // GET /api/investigations: inside an object rather than a bare array, so fields

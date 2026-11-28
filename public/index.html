@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClaimTrace</title>
+  <link rel="stylesheet" href="/style.css">
+  <!-- D3 from npm, sent by our own server (src/server/staticFiles.js). A classic
+       script, not a module: it defines the global d3 before app.js runs -->
+  <script src="/vendor/d3.min.js"></script>
+  <!-- type="module": app.js can import the page's other files. Modules run after
+       the page is read, so the elements below exist by then -->
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>ClaimTrace</h1>
+    <p>Follows the links an article cites to show where its claims come from.</p>
+    <p id="status">Loading…</p>
+  </main>
+</body>
+</html>

@@ -4,6 +4,8 @@ node_modules/
 # Dev html cache (npm run cache:clear empties it)
 .cache/
 
+.claude/
+
 # Saved investigations (the SQLite database)
 data/
 

@@ -215,7 +215,7 @@ test('404 for an investigation that doesn\'t exist, an id that can\'t exist, and
     ['/api/investigations/01', 'No investigation with id 01'], // 1 exists, but only as /1
     ['/api/investigations/0', 'No investigation with id 0'],
     ['/api/nothing', 'There\'s nothing at /api/nothing'],
-    ['/', 'There\'s nothing at /'],
+    ['/nothing.js', 'There\'s nothing at /nothing.js'], // / is the page (staticRoutes.test.js)
     ['/api/investigations/', 'There\'s nothing at /api/investigations/'],
     ['/api/investigations/1/pages', 'There\'s nothing at /api/investigations/1/pages'],
     ['//api/investigations', 'There\'s nothing at //api/investigations']
