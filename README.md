@@ -4,7 +4,7 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–4 of 10 done, Milestone 5 (the API) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–5 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
 
 ## What it does today
 
@@ -110,6 +110,30 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 
 The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
+## Design decisions
+
+The project plan left these choices open. For each one: what was picked, what else was considered, why, and what would change the decision. The sections linked go into detail.
+
+**JavaScript (Node) for the backend** (Milestone 1), rather than Python. The graph page will be JavaScript whatever the backend is, so a Node backend means one language across the whole project. Learning Node and server-side JavaScript was also one of the goals. And Node had what the crawler needed: `fetch` is built in, and [cheerio](https://cheerio.js.org) reads HTML with the same CSS selectors a browser uses, which covers what Python's requests and BeautifulSoup would have given. Since then, Node's built-in `node:sqlite`, `node:http` and `node:test` have kept the project to one dependency, cheerio.
+
+**Which links count as sources** (Milestone 2): only links inside paragraphs (`p a[href]`) within the article body, where the body is found from the page's own schema.org `articleBody` text, and every skipped link has one of seven named reasons ([How it works](#how-it-works)). The other options were every link on the page, which brings in menus, related stories and share buttons, or a readability library that guesses the main content. The paragraph rule is simple enough to explain and test on hand-written pages, and the skip counts show what was left out. What it misses: links in lists, tables or captions, and pages that build their content with JavaScript (see [Known limitations](#known-limitations)).
+
+**Breadth-first, one page at a time, with fixed limits** (Milestone 3): depth 2, 25 pages, 90 s, robots.txt respected, 1 s between requests to the same site, and an honest User-Agent ([Crawling](#crawling)). Breadth-first means that when the cap cuts a crawl short, the deepest pages are the ones left out. Fetching several pages at once was measured and decided against: most of a crawl is waiting between requests to the same one or two sites, which running pages side by side can't shorten, and the page order would change from run to run ([Speed](#speed)).
+
+**SQLite through `node:sqlite`** (Milestone 4), rather than Postgres. One file, no database server to run, and no dependency. Visitors only reach the data through the server, so one server with one file on its disk serves everyone. Several servers, or a host with no disk that lasts, would need Postgres; all database code is in `src/db/`, with async functions and plain SQL, so that change would stay there ([Why SQLite](#database)).
+
+**Crawls run in the background; the page polls for them** (Milestone 5). Starting an investigation saves it and answers `202 Accepted` with its address at once, and the page asks every second or so how it's going ([API](#api)). Crawling inside the request would keep it open for up to 90 s, longer than many hosts and proxies allow. A job queue service (Redis with BullMQ, for example) would be a second program to run and a dependency, for very little traffic. Streaming progress (Server-Sent Events or WebSockets) would update faster, but polling plain GET requests is simpler and works on any host.
+
+**One crawl at a time, with at most 5 waiting** (Milestone 5). The rate limiter isn't safe for two crawls at once: both could finish waiting at the same moment and ask the same site together. One at a time, sharing one rate limiter, keeps every site's second between requests. The 6th waiting crawl is turned away (`503`). If the line gets long, the next step is a per-site lock in the rate limiter, so 2–3 crawls could run side by side ([Background crawls](#background-crawls)).
+
+**`node:http` with a small router of our own, not Express** (Milestone 5). Three endpoints don't need a framework, there's no dependency to add, and every step of a request (routing, reading the body, size and type checks, error answers) is code in the project that can be followed and tested. Express 5 would have been the choice for a bigger API, or one with logins and sessions.
+
+**Progress only in memory; unfinished crawls aren't run again** (Milestone 5). How far the running crawl has got lives in the server's memory, and its pages are saved once, when it finishes, so the tables didn't change. The crawl itself only exists inside that server, so a restart loses it either way. When the server starts, investigations still marked `queued` or `running` are marked `interrupted` rather than started again: rerunning them would be surprising, and a page that crashed the server would crash it again on every restart ([Running the server](#running-the-server)).
+
+**Visitors set only the url and the depth; the server listens on `127.0.0.1` by default** (Milestone 5). The page cap and time limit are the same for everyone, so no request can ask for a huge crawl. Listening only on this computer's own address keeps the server private on a laptop, because it doesn't yet refuse urls that lead to private networks (see [Known limitations](#known-limitations)); a host sets `HOST=0.0.0.0`.
+
+**Still to decide:** plain JavaScript or a framework for the page, and which graph library (Milestone 6); where to host it (Milestone 10). The host has to allow outbound requests and background work, and keep a disk across restarts for SQLite.
+
 ## How it works
 
 ```mermaid
@@ -144,7 +168,7 @@ flowchart LR
     D --> C[consolePrinter / jsonWriter]
 ```
 
-Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) · [crawling from one article](docs/diagrams/crawl-sequence-diagram.svg) · [database tables](docs/diagrams/database.svg) (Mermaid sources are next to them in `docs/diagrams/`).
+Detailed diagrams: [module structure](docs/diagrams/class-diagram.svg) · [processing one url](docs/diagrams/sequence-diagram.svg) · [crawling from one article](docs/diagrams/crawl-sequence-diagram.svg) · [an investigation through the API](docs/diagrams/api-sequence-diagram.svg) · [database tables](docs/diagrams/database.svg) (Mermaid sources are next to them in `docs/diagrams/`).
 
 **Finding the article body** (`src/extract/findBody.js`)
 
@@ -503,7 +527,185 @@ While the crawl is queued or running, `progress` says how far it has got and `pa
 
 Every answer also has `Cache-Control: no-store`, so a browser asking for the same investigation every second always gets the latest progress, and `X-Content-Type-Options: nosniff`, so browsers take it as the JSON it says it is. The JSON is indented like `--json` files, to read well with `curl`.
 
-Not there yet: a limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and the web page itself, which comes in Milestone 7 from this same server (so it needs no CORS).
+#### A real run with curl
+
+This is one investigation from start to finish, run on 2026-11-28 against a CNN live blog from `examples/articles.txt`, with the database in a temporary folder. The answers are real; long parts are cut to `...`.
+
+**1. Start the server** (see [Running the server](#running-the-server)):
+
+```bash
+CLAIMTRACE_DB=/tmp/walkthrough.db npm run serve
+```
+
+**2. Start an investigation.** `-i` shows the headers. The answer comes back in 22 ms, long before the crawl is done:
+
+```bash
+curl -i -X POST http://127.0.0.1:3000/api/investigations \
+  -H 'Content-Type: application/json' \
+  -d '{"url": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm", "depth": 2}'
+```
+
+```
+HTTP/1.1 202 Accepted
+Content-Type: application/json; charset=utf-8
+Cache-Control: no-store
+X-Content-Type-Options: nosniff
+Location: /api/investigations/1
+
+{
+  "id": 1,
+  "status": "running",
+  "queuePosition": null
+}
+```
+
+`queuePosition` is `null` because nothing was ahead of it, so it started straight away.
+
+**3. Ask how it's going**, at the address `Location` gave. Asked twice, 3 seconds apart, while it ran (only `status` and `progress` shown; `pages` and `links` were `[]` both times):
+
+```bash
+curl http://127.0.0.1:3000/api/investigations/1
+```
+
+```
+"status": "running", "progress": { "queuePosition": null, "pagesFetched": 5, "pagesWaiting": 7, "maxPages": 25 }
+"status": "running", "progress": { "queuePosition": null, "pagesFetched": 9, "pagesWaiting": 7, "maxPages": 25 }
+```
+
+**4. Once it's done**, 12 seconds after it started, the same request returns the whole crawl, and `progress` is `null`:
+
+```json
+{
+  "investigation": {
+    "id": 1,
+    "startUrl": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm",
+    "maxDepth": 2,
+    "maxPages": 25,
+    "timeLimitMs": 90000,
+    "status": "done",
+    "startedAt": "2026-11-28T18:48:39.814Z",
+    "finishedAt": "2026-11-28T18:48:52.103Z",
+    "pagesFetched": 16,
+    "unfollowed": 0,
+    "waitedMs": 9407,
+    "stopReason": "complete"
+  },
+  "progress": null,
+  "pages": [
+    {
+      "url": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm",
+      "requestedUrl": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm",
+      "depth": 0,
+      "fetchStatus": "ok",
+      "statusCode": 200,
+      "error": null,
+      "title": "At least 4 dead as Isaias pushes farther inland across Southeast",
+      "titleSource": "schema:headline",
+      "siteName": "CNN",
+      "author": "Tori B. Powell, Eduardo Cuevas, ...",
+      "date": "2026-10-09T07:05:28.672Z",
+      "dateSource": "schema:datePublished"
+    },
+    {
+      "url": "https://poweroutage.us/area/state/florida",
+      "depth": 1,
+      "fetchStatus": "failed",
+      "statusCode": 403,
+      "error": "Response failed: 403 Forbidden",
+      "title": null,
+      "date": null,
+      ...
+    },
+    {
+      "url": "https://www.energy.gov/articles/energy-department-authorizes-strategic-petroleum-reserve-exchange-address-supply",
+      "depth": 1,
+      "fetchStatus": "ok",
+      "title": "Energy Department Authorizes Strategic Petroleum Reserve Exchange to Address Supply Disruptions Due to Hurricane",
+      "siteName": "Energy.gov",
+      "author": null,
+      "date": "2026-10-08T13:15:10.000Z",
+      "dateSource": "schema:datePublished",
+      ...
+    },
+    {
+      "url": "https://www.congress.gov/94/statute/STATUTE-89/STATUTE-89-Pg871.pdf",
+      "depth": 2,
+      "fetchStatus": "outOfScope",
+      "statusCode": null,
+      "error": "Out of scope: pdf, not fetched",
+      ...
+    },
+    ... 18 more
+  ],
+  "links": [
+    {
+      "source": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm",
+      "target": "https://www.energy.gov/articles/energy-department-authorizes-strategic-petroleum-reserve-exchange-address-supply",
+      "linkText": "said in a statement.",
+      "contextSentence": "... the Energy Department said in a statement.",
+      "isInternal": false
+    },
+    ... 20 more
+  ]
+}
+```
+
+It found 22 pages but fetched 16: the other 6 are pdfs and a Facebook post, kept as `outOfScope` pages without being requested. The 403 page is still in the list, as a gap in the trail rather than a missing piece. 9.4 of the 12.3 seconds were spent waiting between requests to the same site ([Speed](#speed)).
+
+**5. List every investigation:**
+
+```bash
+curl http://127.0.0.1:3000/api/investigations
+```
+
+```json
+{
+  "investigations": [
+    {
+      "id": 1,
+      "startUrl": "https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm",
+      "title": "At least 4 dead as Isaias pushes farther inland across Southeast",
+      "status": "done",
+      "startedAt": "2026-11-28T18:48:39.814Z",
+      "maxDepth": 2,
+      "pageCount": 22
+    }
+  ]
+}
+```
+
+**6. Requests that can't be used** get a status and a sentence:
+
+| Request | Answer |
+|---|---|
+| `POST` with `"url": "cnn.com/2026/10/09/weather"` | `400` `"url" isn't a full web address: it should start with http:// or https://, like https://www.example.com/story` |
+| `POST` with `"depth": "2"` | `400` `"depth" must be the number 1 or 2 (got "2")` |
+| `GET /api/investigations/999` | `404` `No investigation with id 999` |
+| `DELETE /api/investigations/1` | `405`, `Allow: GET`, `DELETE isn't allowed on /api/investigations/1 (only GET)` |
+
+**7. The server's log** for all of that, ending with Ctrl+C (three of the `GET` lines while it ran left out, and the database path shortened):
+
+```
+2026-11-28T18:48:35.102Z  listening on http://127.0.0.1:3000 (database /tmp/walkthrough.db)
+2026-11-28T18:48:39.814Z  crawl 1 started: https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm
+2026-11-28T18:48:39.834Z  POST /api/investigations 202 22 ms
+2026-11-28T18:48:42.388Z  GET /api/investigations/1 200 1 ms
+2026-11-28T18:48:52.107Z  crawl 1 finished: done, 22 pages
+2026-11-28T18:48:52.620Z  GET /api/investigations/1 200 1 ms
+2026-11-28T18:48:52.657Z  GET /api/investigations 200 1 ms
+2026-11-28T18:48:59.536Z  POST /api/investigations 400 1 ms
+2026-11-28T18:48:59.544Z  POST /api/investigations 400 1 ms
+2026-11-28T18:48:59.551Z  GET /api/investigations/999 404 0 ms
+2026-11-28T18:48:59.559Z  DELETE /api/investigations/1 405 0 ms
+2026-11-28T18:49:07.321Z  stopping (SIGINT): no new requests or crawls
+2026-11-28T18:49:07.321Z  stopped
+```
+
+How the pieces fit together on the server: [API sequence diagram](docs/diagrams/api-sequence-diagram.svg).
+
+#### Not there yet
+
+A limit on how often one visitor can start investigations (the 5-crawl line is the only guard for now), and the web page itself, which comes in Milestone 7 from this same server (so it needs no CORS).
 
 ### Running the server
 
@@ -517,12 +719,7 @@ Not there yet: a limit on how often one visitor can start investigations (the 5-
 
 A setting that can't be used (`PORT=abc`), a database that can't be opened, or a port already in use stops it before it starts, with a sentence saying why.
 
-```bash
-npm run serve
-curl -X POST http://127.0.0.1:3000/api/investigations \
-  -H 'Content-Type: application/json' -d '{"url": "https://www.example.com/news/some-article", "depth": 2}'
-curl http://127.0.0.1:3000/api/investigations/1
-```
+[A real run with curl](#a-real-run-with-curl) shows a whole investigation through the API, with the server's log.
 
 **Starting up**, in this order: read the settings, open the database, start listening, then mark investigations the last server left `queued` or `running` as `interrupted` (their crawls died with it). The sweep comes after listening so that a server that can't start, most often because one is already running on that port with the same database, gives up before changing anything; going first, it would mark the running server's crawls interrupted. No request can arrive in between: Node only hands over a request between pieces of work, and listening starting and the sweep are one piece.
 
@@ -544,7 +741,7 @@ The crawl's `started` line comes before its `POST` line because a request is log
 
 ### Background crawls
 
-A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the [API](#api) saves the investigation, answers at once with its id, and leaves the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going.
+A crawl takes up to a minute and a half, far too long to keep a web request waiting. So the [API](#api) saves the investigation, answers at once with its id, and leaves the crawl to the **crawl runner** (`src/server/crawlRunner.js`), which crawls in the background while the page asks how it's going ([sequence diagram](docs/diagrams/api-sequence-diagram.svg)).
 
 ```js
 const runner = createCrawlRunner({ db, onEvent })
@@ -589,7 +786,7 @@ A good request comes back as `{ ok: true, request: { url, depth } }`, with the u
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.4.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+User-Agent: ClaimTraceBot/0.5.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
 The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. It's also the name robots.txt rules are matched against (see [robots.txt](#robotstxt)). The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
@@ -689,7 +886,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 2 | Keep only content links, with link text and sentence | ✅ Done |
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
 | 4 | Save results to a database | ✅ Done |
-| 5 | API: start an investigation, get its graph as JSON | In progress |
+| 5 | API: start an investigation, get its graph as JSON | ✅ Done |
 | 6 | Draw an interactive graph from sample data | Planned |
 | 7 | Connect front end and back end, with live progress | Planned |
 | 8 | Inspect panel, link context, "earliest found" marker | Planned |

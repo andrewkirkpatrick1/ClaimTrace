@@ -1,0 +1,73 @@
+---
+title: ClaimTrace - starting an investigation through the API and following it
+---
+sequenceDiagram
+    autonumber
+
+    actor Visitor as Visitor (curl, later the page)
+    participant API as api.js
+    participant Json as httpJson
+    participant Check as requestValidation
+    participant Runner as crawlRunner
+    participant Store as investigationStore
+    participant Crawl as crawler.js
+
+    Note over API,Store: At startup serve.js listens, then markUnfinishedInterrupted():<br/>crawls the last server left queued or running become failed + interrupted
+
+    Visitor->>API: POST /api/investigations { url, depth }
+    Note over API: findRoute(method, path): unknown path = 404, wrong method = 405 + Allow
+    API->>Json: readJsonBody(req)
+    alt not application/json, over 10 KB, empty or bad JSON
+        Json-->>API: throws HttpError 415 / 413 / 400
+        API-->>Visitor: 415 / 413 / 400 { error }
+    end
+    Json-->>API: body
+    API->>Check: validateInvestigationRequest(body)
+    alt a value can't be used
+        Check-->>API: { ok: false, error: "a sentence" }
+        API-->>Visitor: 400 { error: "a sentence" }
+    end
+    Check-->>API: { ok: true, request: { url, depth } }
+    API->>Runner: submit({ url, depth })
+    alt 5 already waiting, or the server is stopping
+        Runner-->>API: { accepted: false, reason }, nothing saved
+        API-->>Visitor: 503 + Retry-After: 60 { error: reason }
+    end
+    Note over Runner: claims a spot in line before the await,<br/>so two submits can't both take the last one
+    Runner->>Store: addInvestigation (status queued)
+    Store-->>Runner: id
+    Note over Runner: pushes { id, url, depth } on the line, starts the loop if it isn't running
+    Runner-->>API: { accepted: true, id, status, queuePosition }
+    API-->>Visitor: 202 Accepted, Location: /api/investigations/id
+
+    par the runner, in the background, one crawl at a time
+        loop while the line has crawls
+            Runner->>Store: markRunning(id) (queued -> running, real started_at)
+            Runner->>Crawl: crawl(url, { maxDepth, maxPages 25, timeLimitMs 90 s, shared rateLimiter, onPage })
+            Note over Crawl: see the crawl sequence diagram
+            Crawl-->>Runner: onPage: pagesFetched, pagesWaiting (kept in memory)
+            alt the crawl finished
+                Crawl-->>Runner: { investigation, pages, links }
+                Runner->>Store: finishCrawl(id, result): one transaction, row + pages + links
+                Note over Runner: event finished -> log line
+            else the crawl or saving it threw
+                Runner->>Store: failInvestigation(id, { stopReason: error })
+                Note over Runner: event error, logged. The next crawl still runs
+            end
+        end
+    and the visitor, about once a second
+        loop until status is done or failed
+            Visitor->>API: GET /api/investigations/id
+            Note over API: readInvestigationId: anything but 1, 2, 3... = 404
+            API->>Store: loadCrawl(id)
+            alt no such investigation
+                Store-->>API: null
+                API-->>Visitor: 404 { error }
+            end
+            Store-->>API: { investigation, pages, links }
+            API->>Runner: progressOf(id)
+            Runner-->>API: { queuePosition, pagesFetched, pagesWaiting, maxPages }, or null once finished
+            API-->>Visitor: 200 { investigation, progress, pages, links }
+            Note over Visitor: pages and links stay [] until done or failed
+        end
+    end
