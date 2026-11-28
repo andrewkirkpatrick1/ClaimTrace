@@ -11,6 +11,7 @@
   --link: #8c959f;
   --axis: #59636e;
   --lane: #f3f4f6; /*          the "date unknown" row */
+  --selected: #b45309; /*      a selected link */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -25,6 +26,7 @@
     --link: #6e7681;
     --axis: #9198a1;
     --lane: #161b22;
+    --selected: #f59e0b;
   }
 }
 
@@ -51,15 +53,123 @@ main {
   margin: 1.5rem 0 0;
 }
 
-.graph-scroll {
-  overflow-x: auto;
-}
-
 #graph {
   display: block;
   width: 100%;
-  min-width: 640px; /* below this the labels would be too small to read */
   height: auto;
+  border: 1px solid var(--lane);
+  border-radius: 8px;
+  cursor: grab;
+}
+
+#graph:active {
+  cursor: grabbing;
+}
+
+.graph-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.graph-controls button {
+  min-width: 2.25rem;
+  padding: 0.3rem 0.6rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--lane);
+  border: 1px solid var(--unreached);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.graph-controls .hint {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Pages and links can be clicked */
+
+.page,
+.link-group {
+  cursor: pointer;
+}
+
+/* The wide invisible line over each link that takes its clicks */
+.link-hit {
+  stroke: transparent;
+  stroke-width: 12;
+}
+
+.page:focus {
+  outline: none;
+}
+
+/* Keyboard focus: a ring that shows where Tab has got to */
+.page:focus-visible .dot {
+  stroke: var(--start);
+  stroke-width: 3;
+}
+
+/* While something is selected, everything else fades back */
+.has-selection .page:not(.related),
+.has-selection .link-group:not(.selected) {
+  opacity: 0.25;
+}
+
+.page.selected .dot {
+  stroke: var(--start);
+  stroke-width: 3;
+}
+
+.link-group.selected .link {
+  stroke: var(--selected);
+  stroke-width: 2.5;
+}
+
+.arrowhead.selected {
+  fill: var(--selected);
+}
+
+/* The details of what's selected, under the graph */
+
+.details {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--lane);
+  border-radius: 8px;
+}
+
+.details h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+.details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+}
+
+.details dt {
+  color: var(--muted);
+}
+
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere; /* long addresses wrap instead of widening the page */
+}
+
+.details a {
+  color: var(--page);
+}
+
+.details-empty {
+  margin: 0;
+  color: var(--muted);
 }
 
 .link {

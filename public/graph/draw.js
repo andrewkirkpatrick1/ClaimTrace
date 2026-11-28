@@ -1,27 +1,43 @@
 import { formatDate } from './graphModel.js'
+import { selectionScope } from './details.js'
+import { ZOOM_LIMITS, shouldZoom } from './zoom.js'
 
 /*************************************************************
 Drawing
 Draws a layout (from layout.js) as SVG: the date axis, the "date
-unknown" row, an arrow per link and a circle per page. Every position
-comes from the layout; this file only decides how things look, and
-the colours are in style.css.
+unknown" row, an arrow per link and a circle per page, and makes it
+zoomable and clickable. Every position comes from the layout; this
+file decides how things look and what clicking does, and the colours
+are in style.css.
 
-D3 is passed in, as for the layout. Here it's only d3.select and its
-join: for each item in an array, one element, with its attributes set
-from the item.
+D3 is passed in, as for the layout. Here it's d3.select and its join
+(for each item in an array, one element, with its attributes set from
+the item) and d3.zoom.
 *************************************************************/
 
 const LABEL_MAX = 22 // characters of a page's label shown under it
 
 /*************************************************************
-drawGraph(svgElement, layout, { d3 })
+drawGraph(svgElement, layout, { d3, onSelect })
 Functionality: Replaces whatever svgElement holds with the drawing.
   The drawing keeps its own coordinates (layout.width x layout.height,
   cropped from layout.top) and the viewBox scales them to the
-  element's size.
+  element's size. Everything is inside one group, the viewport, which
+  zooming moves and scales.
+
+  Clicking (or Enter / Space on a focused page) calls onSelect with
+  what was chosen: { type: 'page', id }, { type: 'link', id }, or null
+  for the background. drawGraph doesn't keep the selection itself:
+  app.js does, and calls showSelection to show it.
+
+IN:  onSelect - (selection) => void
+OUT: {
+       showSelection(selection) - highlights it, dims the rest
+       zoomBy(factor)           - zooms around the middle (the buttons)
+       resetZoom()              - back to the whole graph
+     }
 *************************************************************/
-export function drawGraph (svgElement, layout, { d3 }) {
+export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
   const svg = d3.select(svgElement)
   svg.selectAll('*').remove()
   svg
@@ -29,39 +45,55 @@ export function drawGraph (svgElement, layout, { d3 }) {
     .attr('preserveAspectRatio', 'xMidYMid meet')
     .attr('aria-label', `Graph of ${layout.nodes.length} pages and the ${layout.edges.length} links between them, older pages to the left`)
 
-  // The arrowhead, drawn at the end of every link line. refX puts its tip
-  // at the end of the line, which layout.js stops at the target's edge.
-  svg.append('defs').append('marker')
-    .attr('id', 'arrowhead')
-    .attr('viewBox', '0 -5 10 10')
-    .attr('refX', 10)
-    .attr('markerWidth', 7)
-    .attr('markerHeight', 7)
-    .attr('orient', 'auto')
-    .append('path')
-    .attr('class', 'arrowhead')
-    .attr('d', 'M0,-5L10,0L0,5Z')
+  const defs = svg.append('defs')
+  addArrowhead(defs, 'arrowhead', 'arrowhead')
+  addArrowhead(defs, 'arrowhead-selected', 'arrowhead selected')
 
-  if (layout.lane) drawLane(svg, layout)
-  if (layout.axis) drawAxis(svg, layout.axis)
+  const viewport = svg.append('g').attr('class', 'viewport')
+  if (layout.lane) drawLane(viewport, layout)
+  if (layout.axis) drawAxis(viewport, layout.axis)
 
-  svg.append('g').attr('class', 'links')
-    .selectAll('line')
+  // Each link: the visible line, and on top a wide invisible one that takes
+  // the clicks, since a 1.5-unit line is hard to hit
+  const links = viewport.append('g').attr('class', 'links')
+    .selectAll('g')
     .data(layout.edges)
-    .join('line')
-    .attr('class', 'link')
-    .attr('x1', edge => edge.x1)
-    .attr('y1', edge => edge.y1)
-    .attr('x2', edge => edge.x2)
-    .attr('y2', edge => edge.y2)
-    .attr('marker-end', 'url(#arrowhead)')
+    .join('g')
+    .attr('class', 'link-group')
+  for (const className of ['link', 'link-hit']) {
+    links.append('line')
+      .attr('class', className)
+      .attr('x1', edge => edge.x1)
+      .attr('y1', edge => edge.y1)
+      .attr('x2', edge => edge.x2)
+      .attr('y2', edge => edge.y2)
+  }
+  links.select('.link').attr('marker-end', 'url(#arrowhead)')
+  links.on('click', (event, edge) => {
+    event.stopPropagation() // or the background's click would clear it again
+    onSelect({ type: 'link', id: edge.id })
+  })
 
-  const pages = svg.append('g').attr('class', 'pages')
+  const pages = viewport.append('g').attr('class', 'pages')
     .selectAll('g')
     .data(layout.nodes)
     .join('g')
     .attr('class', node => ['page', node.reached ? 'reached' : 'unreached', node.isStart ? 'start' : ''].join(' ').trim())
     .attr('transform', node => `translate(${node.x},${node.y})`)
+    // Reachable with Tab and announced as a button, so it works without a mouse
+    .attr('tabindex', 0)
+    .attr('role', 'button')
+    .attr('aria-pressed', 'false')
+    .attr('aria-label', node => `${node.label}, ${node.date ? formatDate(node.date) : 'date unknown'}`)
+    .on('click', (event, node) => {
+      event.stopPropagation()
+      onSelect({ type: 'page', id: node.id })
+    })
+    .on('keydown', (event, node) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault() // Space would otherwise scroll the page
+      onSelect({ type: 'page', id: node.id })
+    })
 
   // The start page gets a ring around its circle
   pages.filter(node => node.isStart)
@@ -81,10 +113,62 @@ export function drawGraph (svgElement, layout, { d3 }) {
 
   // Hovering a page shows this, as the browser's own tooltip
   pages.append('title').text(tooltip)
+
+  // Clicking anywhere else clears the selection. d3.zoom swallows the click
+  // that ends a drag, so moving the graph around doesn't clear it.
+  svg.on('click', () => onSelect(null))
+
+  // Zooming: drag to pan, pinch or Ctrl/Cmd + wheel to zoom (shouldZoom),
+  // never past the drawing's edges. Double-click would zoom by default;
+  // it's turned off, because clicking selects.
+  const bounds = [[0, layout.top], [layout.width, layout.height]]
+  const zoom = d3.zoom()
+    .filter(shouldZoom)
+    .scaleExtent([ZOOM_LIMITS.min, ZOOM_LIMITS.max])
+    .extent(bounds)
+    .translateExtent(bounds)
+    .on('zoom', event => viewport.attr('transform', event.transform))
+  svg.call(zoom).on('dblclick.zoom', null)
+
+  return {
+    showSelection (selection) {
+      const scope = selectionScope(layout.edges, selection)
+      const isSelected = node => selection?.type === 'page' && selection.id === node.id
+      svg.classed('has-selection', Boolean(selection))
+      pages
+        .classed('selected', isSelected)
+        .classed('related', node => scope.pages.has(node.id))
+        .attr('aria-pressed', node => String(isSelected(node)))
+      links.classed('selected', edge => scope.links.has(edge.id))
+      links.select('.link').attr('marker-end', edge => scope.links.has(edge.id) ? 'url(#arrowhead-selected)' : 'url(#arrowhead)')
+    },
+    zoomBy (factor) {
+      svg.call(zoom.scaleBy, factor)
+    },
+    resetZoom () {
+      svg.call(zoom.transform, d3.zoomIdentity)
+    }
+  }
 }
 
-function drawAxis (svg, axis) {
-  const group = svg.append('g').attr('class', 'axis')
+// An arrowhead for the end of link lines. refX puts its tip at the end of the
+// line, which layout.js stops at the target's edge. A marker is drawn in its
+// own colour, not the line's, so a highlighted arrow needs a marker of its own.
+function addArrowhead (defs, id, className) {
+  defs.append('marker')
+    .attr('id', id)
+    .attr('viewBox', '0 -5 10 10')
+    .attr('refX', 10)
+    .attr('markerWidth', 7)
+    .attr('markerHeight', 7)
+    .attr('orient', 'auto')
+    .append('path')
+    .attr('class', className)
+    .attr('d', 'M0,-5L10,0L0,5Z')
+}
+
+function drawAxis (parent, axis) {
+  const group = parent.append('g').attr('class', 'axis')
   group.append('line')
     .attr('class', 'axis-line')
     .attr('x1', axis.left - 20)
@@ -102,8 +186,8 @@ function drawAxis (svg, axis) {
     .text(tick => tick.label)
 }
 
-function drawLane (svg, { lane, width }) {
-  const group = svg.append('g').attr('class', 'lane')
+function drawLane (parent, { lane, width }) {
+  const group = parent.append('g').attr('class', 'lane')
   group.append('rect')
     .attr('class', 'lane-background')
     .attr('x', 10)

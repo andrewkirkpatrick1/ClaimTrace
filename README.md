@@ -748,9 +748,29 @@ The page draws the graph as SVG with [D3](https://d3js.org). Where everything go
 
 **Up and down mean nothing**: d3-force spreads the pages out. Pages push each other away (`forceManyBody`), never overlap (`forceCollide`, with room for the label under each page), linked pages are drawn gently together (`forceLink`), and a weak pull (`forceY`) keeps them near the middle of their area. The forces run 300 steps before anything is drawn, and d3-force's randomness has a fixed seed, so the same investigation always gets the same picture. Afterwards the empty space above the highest page is cropped.
 
-**What's drawn**: an arrow per link, stopping at the edge of the target's circle so the arrowhead shows. A filled circle per page that was reached, and a hollow, grey, dashed one per page that couldn't be used. A ring around the start article. Each page's site name under it. Hovering a page shows its title (or "No title found"), site, date with where it came from (or "Date unknown"), why it couldn't be used, and its address. Under the graph, a legend: an arrow means "links to", nothing more. On a narrow screen the graph scrolls sideways rather than shrinking until it can't be read. Colours are set once for light mode and once for dark.
+**What's drawn**: an arrow per link, stopping at the edge of the target's circle so the arrowhead shows. A filled circle per page that was reached, and a hollow, grey, dashed one per page that couldn't be used. A ring around the start article. Each page's site name under it. Hovering a page shows its title (or "No title found"), site, date with where it came from (or "Date unknown"), why it couldn't be used, and its address. Under the graph, a legend: an arrow means "links to", nothing more. On a narrow screen the graph fits the width, and zooming makes it readable. Colours are set once for light mode and once for dark.
 
 The tests check each dated page is exactly at its date and older pages are further left, undated pages stay in their row and dated ones above the axis (also with 20 pages on one date), no two pages overlap, the same graph gives the same layout, arrows end at the circles' edges, axis ticks are inside the range and far enough apart to read, and graphs with one date or no dates still work.
+
+### Zooming and selecting
+
+**Zoom and pan** (`d3.zoom`, rules in `public/graph/zoom.js`). Drag to move the graph; pinch, or Ctrl/⌘ + scroll, to zoom; or use the **+**, **−** and **Reset** buttons, which also work from the keyboard and on a phone. Zooming scales everything, labels included, from the whole graph up to 8 times, and the graph can't be dragged out of view.
+
+- A plain mouse wheel scrolls the page as usual. D3 zooms on every wheel turn by default, so someone scrolling down the page would get stuck zooming the graph instead. Only Ctrl or ⌘ with the wheel zooms, which is also what a trackpad pinch sends.
+- Double-click zoom is turned off, since clicking selects.
+
+**Selecting.** Click a page or an arrow, or Tab to a page and press Enter or Space. What's selected is highlighted, along with the pages and links next to it, and everything else fades back. Clicking the background or pressing Escape clears it. Dragging doesn't select or clear anything (`d3.zoom` swallows the click that ends a drag). Each arrow has a wide invisible line on top that takes its clicks, since the visible line is too thin to hit.
+
+**The details box** under the graph shows what's selected (`public/graph/details.js`):
+
+| Selected | Shows |
+|---|---|
+| a page | title (or "No title found"), site, date with where it came from (or "Unknown"), status, and for a page that couldn't be used the crawler's reason, how far from the start it is, how many links it has here in and out, and its address |
+| a link | the pages it's from and to, its link text and the sentence around it |
+
+Titles, link text and sentences come from crawled pages, which could put HTML or even a script in a title, so they're always set as text (`textContent`), never as HTML. An address is only made a link if it's `http` or `https` (a `javascript:` address would run code when clicked), and it opens in a new tab without giving that page a handle back to this one (`rel="noopener noreferrer"`). Milestone 8 turns this box into the full side panel.
+
+`app.js` holds the one piece of state on the page, what's selected, and every change goes through one function that shows it in the graph and the details box. The tests cover the details rows, what a selection highlights, which addresses become links, and which mouse and touch events zoom.
 
 ### Running the server
 
@@ -888,7 +908,9 @@ public/                    the graph page (plain files, no build step)
 ├── index.html, app.js, style.css
 ├── graph/graphModel.js   pages and links -> nodes and edges, the date range (no page elements or D3)
 ├── graph/layout.js       where each page, arrow, axis tick and the "date unknown" row go (D3 passed in)
-├── graph/draw.js         draws a layout as SVG
+├── graph/draw.js         draws a layout as SVG, zoomable and clickable
+├── graph/details.js      what the details box shows, and what a selection highlights
+├── graph/zoom.js         which mouse and touch events zoom and pan
 └── demo/fake-investigation.json  made-up investigation in the API's shape, drawn until Milestone 7
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)

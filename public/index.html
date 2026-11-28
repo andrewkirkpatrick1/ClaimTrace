@@ -19,11 +19,13 @@
     <p id="status">Loading…</p>
 
     <figure class="graph">
-      <!-- Scrolls sideways on a narrow screen rather than shrinking the
-           graph until its labels can't be read -->
-      <div class="graph-scroll">
-        <svg id="graph" role="img"></svg>
+      <div class="graph-controls">
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" id="zoom-reset">Reset</button>
+        <span class="hint">Drag to move. Pinch, or Ctrl/⌘ + scroll, to zoom. Click a page or an arrow for its details.</span>
       </div>
+      <svg id="graph" role="group"></svg>
       <figcaption>
         <ul class="legend">
           <li>
@@ -46,6 +48,12 @@
         </ul>
       </figcaption>
     </figure>
+
+    <!-- What's selected in the graph. aria-live: a screen reader reads it
+         out when it changes -->
+    <section id="details" class="details" aria-live="polite">
+      <p class="details-empty">Click a page or an arrow in the graph to see its details here.</p>
+    </section>
   </main>
 </body>
 </html>
