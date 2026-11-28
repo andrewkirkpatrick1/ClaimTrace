@@ -736,6 +736,22 @@ Its 16 pages are chosen so the graph has every case to show: each fetch status (
 - `dateExtent(nodes)` is the oldest and newest date, which the date axis has to cover (widened by a day each side if there's only one date), or `null` when no page has a date.
 - `summarize(graph)` counts what the status line shows: "16 pages (10 reached) and 17 links. Dated from 2 May 2019 to 12 Oct 2026; 9 pages have no date."
 
+### Laying out the graph
+
+The page draws the graph as SVG with [D3](https://d3js.org). Where everything goes is worked out first (`public/graph/layout.js`), then drawn (`public/graph/draw.js`), so the layout is tested without a browser: D3 is passed in, the browser giving its global `d3` and the tests the same version imported from npm.
+
+**Left to right is time**, oldest on the left. A dated page's x is exactly its date (D3's `fx`, a fixed x the forces can't move), so where a page sits always means when it was published.
+
+**The time scale is logarithmic**, in time before the newest page (D3's `scaleSymlog`, which is `log(1 + days)`). Sources are usually days old, with a few from years back. On a plain timeline, one page from 2019 stretches the axis over 7 years, and the made-up investigation's four pages from 30 Sep to 12 Oct 2026 land within 4 pixels of each other out of 1000. On the log scale they're at 676, 899, 923 and 1000, and 2019, 2024 and 2025 still have room at 0, 134 and 219. The axis is labeled with real dates, as precise as the distance needs ("5 Oct 2026", then "Apr 2026", then "2021"), and the legend says the further back, the more squeezed the time.
+
+**Pages with no date go in a row of their own**, below the axis, labeled so it's clear that left and right mean nothing there. Each starts under the page that links to it, so its arrow is short.
+
+**Up and down mean nothing**: d3-force spreads the pages out. Pages push each other away (`forceManyBody`), never overlap (`forceCollide`, with room for the label under each page), linked pages are drawn gently together (`forceLink`), and a weak pull (`forceY`) keeps them near the middle of their area. The forces run 300 steps before anything is drawn, and d3-force's randomness has a fixed seed, so the same investigation always gets the same picture. Afterwards the empty space above the highest page is cropped.
+
+**What's drawn**: an arrow per link, stopping at the edge of the target's circle so the arrowhead shows. A filled circle per page that was reached, and a hollow, grey, dashed one per page that couldn't be used. A ring around the start article. Each page's site name under it. Hovering a page shows its title (or "No title found"), site, date with where it came from (or "Date unknown"), why it couldn't be used, and its address. Under the graph, a legend: an arrow means "links to", nothing more. On a narrow screen the graph scrolls sideways rather than shrinking until it can't be read. Colours are set once for light mode and once for dark.
+
+The tests check each dated page is exactly at its date and older pages are further left, undated pages stay in their row and dated ones above the axis (also with 20 pages on one date), no two pages overlap, the same graph gives the same layout, arrows end at the circles' edges, axis ticks are inside the range and far enough apart to read, and graphs with one date or no dates still work.
+
 ### Running the server
 
 `npm run serve` starts the API and the page (`src/serve.js`), at http://127.0.0.1:3000 by default, and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
@@ -871,6 +887,8 @@ src/
 public/                    the graph page (plain files, no build step)
 ├── index.html, app.js, style.css
 ├── graph/graphModel.js   pages and links -> nodes and edges, the date range (no page elements or D3)
+├── graph/layout.js       where each page, arrow, axis tick and the "date unknown" row go (D3 passed in)
+├── graph/draw.js         draws a layout as SVG
 └── demo/fake-investigation.json  made-up investigation in the API's shape, drawn until Milestone 7
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)

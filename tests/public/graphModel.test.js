@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { toGraph, parseDate, hostName, shortUrl, dateExtent, summarize, REACHED_STATUSES } from '../../public/graph/graphModel.js'
+import { toGraph, parseDate, formatDate, hostName, shortUrl, dateExtent, summarize, REACHED_STATUSES } from '../../public/graph/graphModel.js'
 import { createPage, FETCH_STATUS, wasFetched } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
 
@@ -154,4 +154,10 @@ test('summarize counts pages, links, reached and dated pages, and gives the date
   assert.equal(undated.oldest, null)
   assert.equal(undated.newest, null)
   assert.equal(undated.dated, 0)
+})
+
+test('formatDate writes a date as people read it, on its UTC day whatever the local zone', () => {
+  assert.equal(formatDate(new Date('2019-05-02T12:00:00.000Z')), '2 May 2019')
+  assert.equal(formatDate(new Date('2026-10-12T23:30:00.000Z')), '12 Oct 2026')
+  assert.equal(formatDate(new Date('2026-10-12T00:10:00.000Z')), '12 Oct 2026')
 })

@@ -1,18 +1,16 @@
-import { toGraph, summarize } from './graph/graphModel.js'
+import { toGraph, summarize, formatDate } from './graph/graphModel.js'
+import { computeLayout } from './graph/layout.js'
+import { drawGraph } from './graph/draw.js'
 
-// The graph page's starting point. For now (Milestone 6, step 2) it loads the
-// made-up investigation, turns it into a graph and describes it in one line;
-// the graph is drawn from step 3.
+// The graph page's starting point: loads an investigation, lays it out and draws
+// it. Until Milestone 7 the investigation is the made-up one in public/demo/.
 
 // Made-up data in exactly the shape GET /api/investigations/:id returns, loaded
 // the same way, so Milestone 7 only has to change this address
 const INVESTIGATION_URL = '/demo/fake-investigation.json'
 
 const status = document.querySelector('#status')
-
-// "2 May 2019". UTC, because the dates are stored in UTC: in a time zone
-// behind it, a page dated just after midnight would show the day before.
-const formatDate = date => date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const graphElement = document.querySelector('#graph')
 
 /*************************************************************
 describe(summary)
@@ -38,6 +36,7 @@ async function main () {
     if (!response.ok) throw new Error(`the server answered ${response.status}`)
     const graph = toGraph(await response.json())
     status.textContent = describe(summarize(graph))
+    drawGraph(graphElement, computeLayout(graph, { d3 }), { d3 })
   } catch (error) {
     status.textContent = `The investigation couldn't be loaded: ${error.message}`
   }

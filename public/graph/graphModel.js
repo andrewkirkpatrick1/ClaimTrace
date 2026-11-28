@@ -112,6 +112,16 @@ export function parseDate (text) {
 }
 
 /*************************************************************
+formatDate(date)
+Functionality: A date as people read it: "2 May 2019". In UTC, the
+  zone the dates are stored in: shown in a zone behind UTC, a page
+  dated just after midnight would otherwise show the day before.
+*************************************************************/
+export function formatDate (date) {
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}
+
+/*************************************************************
 hostName(url) / shortUrl(url)
 Functionality: Short ways to name a page with no site name or title.
   hostName: "www.ledger.example" -> "ledger.example"

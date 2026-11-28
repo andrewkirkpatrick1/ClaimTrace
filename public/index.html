@@ -17,6 +17,35 @@
     <h1>ClaimTrace</h1>
     <p>Follows the links an article cites to show where its claims come from.</p>
     <p id="status">Loading…</p>
+
+    <figure class="graph">
+      <!-- Scrolls sideways on a narrow screen rather than shrinking the
+           graph until its labels can't be read -->
+      <div class="graph-scroll">
+        <svg id="graph" role="img"></svg>
+      </div>
+      <figcaption>
+        <ul class="legend">
+          <li>
+            <svg viewBox="0 0 40 12" aria-hidden="true"><line class="link" x1="2" y1="6" x2="30" y2="6"/><path class="arrowhead" d="M30,1L40,6L30,11Z"/></svg>
+            links to (that's all an arrow says: not that it agrees)
+          </li>
+          <li>
+            <svg viewBox="0 0 30 30" aria-hidden="true"><circle class="start-ring" cx="15" cy="15" r="13"/><circle class="dot" cx="15" cy="15" r="8"/></svg>
+            the article the trail starts from
+          </li>
+          <li class="reached">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle class="dot" cx="10" cy="10" r="7"/></svg>
+            a page it leads to
+          </li>
+          <li class="unreached">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle class="dot" cx="10" cy="10" r="7"/></svg>
+            a page that couldn't be used (hover for why)
+          </li>
+          <li>older on the left, newer on the right; the further back, the more squeezed the time</li>
+        </ul>
+      </figcaption>
+    </figure>
   </main>
 </body>
 </html>

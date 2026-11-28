@@ -1,9 +1,16 @@
-/* The graph page's styles */
+/* The graph page's styles. Colours are set once as tokens, then again for dark mode. */
 
 :root {
   --text: #1f2328;
   --muted: #59636e;
   --background: #ffffff;
+  --page: #2563eb; /*          a page that was reached */
+  --page-outline: #ffffff;
+  --start: #b45309; /*         the ring around the start article */
+  --unreached: #8c959f; /*     a page that couldn't be used */
+  --link: #8c959f;
+  --axis: #59636e;
+  --lane: #f3f4f6; /*          the "date unknown" row */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -11,6 +18,13 @@
     --text: #e6edf3;
     --muted: #9198a1;
     --background: #0d1117;
+    --page: #60a5fa;
+    --page-outline: #0d1117;
+    --start: #f59e0b;
+    --unreached: #6e7681;
+    --link: #6e7681;
+    --axis: #9198a1;
+    --lane: #161b22;
   }
 }
 
@@ -22,6 +36,121 @@ body {
   background: var(--background);
 }
 
+main {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
 #status {
   color: var(--muted);
+}
+
+/* The graph */
+
+.graph {
+  margin: 1.5rem 0 0;
+}
+
+.graph-scroll {
+  overflow-x: auto;
+}
+
+#graph {
+  display: block;
+  width: 100%;
+  min-width: 640px; /* below this the labels would be too small to read */
+  height: auto;
+}
+
+.link {
+  stroke: var(--link);
+  stroke-width: 1.5;
+}
+
+.arrowhead {
+  fill: var(--link);
+}
+
+.page .dot {
+  fill: var(--page);
+  stroke: var(--page-outline);
+  stroke-width: 2;
+}
+
+.page.unreached .dot,
+.legend .unreached .dot {
+  fill: var(--background);
+  stroke: var(--unreached);
+  stroke-dasharray: 3 2;
+}
+
+.legend .reached .dot,
+.legend .dot {
+  fill: var(--page);
+}
+
+.start-ring {
+  fill: none;
+  stroke: var(--start);
+  stroke-width: 3;
+}
+
+.page-label {
+  font-size: 11px;
+  fill: var(--text);
+  /* An outline in the background colour keeps a label readable where it crosses a line */
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 3px;
+}
+
+.page.unreached .page-label {
+  fill: var(--muted);
+}
+
+.axis-line,
+.axis-tick {
+  stroke: var(--axis);
+}
+
+.axis-label {
+  font-size: 11px;
+  fill: var(--muted);
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 3px;
+}
+
+.lane-background {
+  fill: var(--lane);
+}
+
+.lane-label {
+  font-size: 11px;
+  fill: var(--muted);
+}
+
+/* The legend under the graph */
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin: 1rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.legend svg {
+  height: 1rem;
+  width: auto;
+  overflow: visible;
 }
