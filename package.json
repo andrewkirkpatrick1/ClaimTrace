@@ -1,6 +1,6 @@
 {
   "name": "claimtrace",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Follows the links an article cites to show where its claims come from.",
   "homepage": "https://github.com/andrewkirkpatrick1/ClaimTrace",
   "private": true,

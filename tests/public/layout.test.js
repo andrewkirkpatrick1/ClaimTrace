@@ -7,7 +7,7 @@ import * as d3 from 'd3'
 import { toGraph, dateExtent } from '../../public/graph/graphModel.js'
 import {
   computeLayout, dateScale, axisTicks, tickLabel, arrowEnds,
-  SIZE, DAY_MS, MIN_TICK_GAP, NODE_RADIUS, START_RADIUS
+  SIZE, DAY_MS, MIN_TICK_GAP, NODE_RADIUS, START_RADIUS, LANE_LABEL_ROOM
 } from '../../public/graph/layout.js'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
@@ -103,7 +103,8 @@ test('every page without a date is in the "date unknown" row, below the axis, in
   assert.equal(undated.length, 9)
   assert.ok(layout.lane.top > layout.axis.y)
   for (const node of undated) {
-    assert.ok(node.y - node.r >= layout.lane.top && node.y + node.r <= layout.lane.bottom, `${node.id} y ${node.y}`)
+    // Below the row's label ("No date found..."), which sits in its top LANE_LABEL_ROOM
+    assert.ok(node.y - node.r >= layout.lane.top + LANE_LABEL_ROOM && node.y + node.r <= layout.lane.bottom, `${node.id} y ${node.y}`)
     assert.ok(node.x >= LEFT && node.x <= RIGHT, `${node.id} x ${node.x}`)
   }
 })

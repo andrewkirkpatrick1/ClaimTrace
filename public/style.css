@@ -238,6 +238,9 @@ main {
 .lane-label {
   font-size: 11px;
   fill: var(--muted);
+  paint-order: stroke;
+  stroke: var(--lane);
+  stroke-width: 3px;
 }
 
 /* The legend under the graph */

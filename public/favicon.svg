@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- ClaimTrace's icon: a start page (ringed) linking back to two older pages -->
+  <path d="M23 9 L11 7 M23 9 L9 23" stroke="#8c959f" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="9" cy="7" r="4" fill="#2563eb"/>
+  <circle cx="8" cy="24" r="4" fill="#2563eb"/>
+  <circle cx="24" cy="9" r="5" fill="#2563eb" stroke="#b45309" stroke-width="2.5"/>
+</svg>

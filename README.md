@@ -4,7 +4,11 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–5 of 10 done, Milestone 6 (the graph page) in progress.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web API server (`npm run serve`) that crawls in the background and returns the results as JSON. The interactive graph comes in later milestones (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–6 of 10 done.** ClaimTrace is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch). A crawl can be saved as JSON, or in a SQLite database that lists and shows it again later without crawling. It also runs as a web server (`npm run serve`) that crawls in the background and returns the results as JSON, and serves a page that draws an investigation as an interactive graph. For now the page draws a made-up investigation; Milestone 7 connects it to real crawls (see [Roadmap](#roadmap)).
+
+![The ClaimTrace graph page: a made-up investigation, with the start article on the right, its sources further left by date, and pages with no date in a row underneath](docs/images/graph-page.png)
+
+*The graph page, drawing the made-up investigation it uses until Milestone 7. Older pages are further left; pages with no date sit in their own row; hollow pages couldn't be used.*
 
 ## What it does today
 
@@ -45,6 +49,8 @@ With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article 
 - can save it in a database with `--save`, then list saved crawls with `--list` and print one again with `--show <id>`, with no crawling ([Database](#database))
 
 The same crawls can be started over HTTP: `npm run serve` starts a web API that takes a url, crawls it in the background, and answers with the result as JSON ([API](#api), [Running the server](#running-the-server)).
+
+The same server sends **the graph page** at http://127.0.0.1:3000 ([Laying out the graph](#laying-out-the-graph), [Zooming and selecting](#zooming-and-selecting)). It draws an investigation with older pages further left, pages with no date in a row of their own, and greyed-out pages for the ones that couldn't be used. It can be zoomed and dragged, and clicking a page or an arrow shows its details. Until Milestone 7 it draws a made-up investigation ([The graph page's data](#the-graph-pages-data)).
 
 ## Getting started
 
@@ -133,7 +139,13 @@ The project plan left these choices open. For each one: what was picked, what el
 
 **Visitors set only the url and the depth; the server listens on `127.0.0.1` by default** (Milestone 5). The page cap and time limit are the same for everyone, so no request can ask for a huge crawl. Listening only on this computer's own address keeps the server private on a laptop, because it doesn't yet refuse urls that lead to private networks (see [Known limitations](#known-limitations)); a host sets `HOST=0.0.0.0`.
 
-**Still to decide:** plain JavaScript or a framework for the page, and which graph library (Milestone 6); where to host it (Milestone 10). The host has to allow outbound requests and background work, and keep a disk across restarts for SQLite.
+**Plain JavaScript for the page, with no build step** (Milestone 6), rather than a framework like React. It's one page with very little to keep track of (what's selected, and the zoom), and the browser runs its files exactly as they're written, as ES modules. Nothing has to be compiled before it runs, and every line can be followed in the browser's developer tools. React would have brought a build tool (Vite, say), JSX and its own way of handling state, all to learn on top of the graph itself. If Milestone 8's side panel makes the page's state hard to manage, that's the point to look at a framework again ([The page's files](#the-pages-files)).
+
+**D3 for the graph** (Milestone 6), after comparing it with Cytoscape.js and vis-network. The deciding requirement was laying pages out by date, older further along the trail. With D3 that's one rule: each page's x is fixed at its date, and d3-force only decides up and down. Cytoscape.js and vis-network have zoom, click and arrows built in, but their force layouts can't tie a page's position to its date without writing our own layout or adding an extension. D3 is also the smallest download of the three (92 KB gzipped, against 139 KB for Cytoscape.js and 156 KB for vis-network, measured from npm in November 2026), and the milestone's aim was to learn how a force-directed layout works, which D3 makes you set up yourself. The cost is more code of our own: the drawing, zooming and clicking are written out in `public/graph/`. It's installed from npm and sent by our own server, not loaded from a CDN, so the version is locked in `package-lock.json` and visitors' browsers contact nobody else ([Laying out the graph](#laying-out-the-graph)).
+
+**A logarithmic time scale** (Milestone 6), rather than a plain timeline. Sources are usually days old, with a few from years back. On a plain timeline, one 2019 page in the made-up investigation stretches the axis over 7 years, and its four pages from 30 Sep to 12 Oct 2026 land within 4 pixels of each other out of 1000. On a scale of the logarithm of the time before the newest page, a day, a week and a year each get room. The axis is labeled with real dates and the legend says the further back, the more squeezed the time, so nobody reads distances as proportional. Equal spacing in date order was the other option: easy to read, but the gaps would say nothing about how much time passed.
+
+**Still to decide:** where to host it (Milestone 10). The host has to allow outbound requests and background work, and keep a disk across restarts for SQLite.
 
 ## How it works
 
@@ -724,6 +736,20 @@ The graph page (Milestone 6) is plain HTML, JavaScript and CSS in `public/`, sen
 - Anything that isn't sent is the same JSON `404` as a missing file, so an answer never says what's on the server's disk. Paths under `/api` are never looked for in `public/`, so a mistyped API path is still the API's `404`.
 - Files are sent with `Cache-Control: no-cache` (the browser may keep a copy but must check it's current before using it) and `nosniff`.
 
+### How the graph page works
+
+```mermaid
+flowchart LR
+    F["fetch()<br/>the investigation (JSON)"] --> G["toGraph<br/>nodes + edges<br/>(graphModel.js)"]
+    G --> L["computeLayout<br/>x = date, y from d3-force<br/>(layout.js)"]
+    L --> D["drawGraph<br/>SVG, zoom, clicks<br/>(draw.js)"]
+    D -- "click / Enter / Escape" --> S["select(selection)<br/>(app.js)"]
+    S --> H["showSelection<br/>highlight in the graph"]
+    S --> B["selectionDetails<br/>the details box<br/>(details.js)"]
+```
+
+`public/app.js` runs it: it loads the investigation, turns it into nodes and edges, works out where everything goes, and draws it. The drawing doesn't keep the selection itself; it tells `app.js` what was clicked, and `app.js`'s `select()` is the one place the selection changes, showing it in the graph and in the details box. Everything except the drawing and `app.js` itself is plain functions tested in Node (`tests/public/`).
+
 ### The graph page's data
 
 Until Milestone 7 connects the page to real crawls, it draws a **made-up investigation**, `public/demo/fake-investigation.json`: a story about a bridge closing in an invented town, on reserved `.example` addresses, so no real page or quote is in the repo. It's exactly what `GET /api/investigations/:id` returns for a finished crawl, and the page loads it the same way, with `fetch()`, so connecting the real thing only changes the address.
@@ -851,7 +877,7 @@ A good request comes back as `{ ok: true, request: { url, depth } }`, with the u
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.5.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+User-Agent: ClaimTraceBot/0.6.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
 The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. It's also the name robots.txt rules are matched against (see [robots.txt](#robotstxt)). The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
@@ -949,6 +975,13 @@ examples/articles.txt      sample articles
   - `node:sqlite` is still marked experimental in Node 22, so Node prints a warning (hidden by the npm scripts), and its API could still change.
   - Once ClaimTrace is hosted, the database file needs a disk that's kept across restarts, which some free hosting plans don't have.
 - **The out-of-scope list is short and fixed.** Other social sites (LinkedIn, Threads, Bluesky...) and paper sites other than doi.org and arXiv are still fetched like any other page.
+- **Graph page limits:**
+  - It draws a made-up investigation until Milestone 7 connects it to real crawls.
+  - Labels can overlap in a crowded graph, and arrows can cross labels (they're outlined to stay readable). Zooming in separates them.
+  - Each page is labeled with its site's name, which doesn't tell pages apart when many come from one site: a real crawl from a CNN live blog had seven pages all labeled "Energy.gov". Hovering or clicking shows the title.
+  - Zooming makes everything bigger, labels included, rather than spreading the pages out at the same text size.
+  - Arrows can only be selected with a mouse or a finger; pages can also be reached with Tab. Milestone 8's side panel will list a page's links, which makes them reachable from the keyboard too.
+  - The server doesn't send a Content-Security-Policy header yet, which would tell browsers to run only the page's own scripts (Milestone 9).
 
 ## Roadmap
 
@@ -961,7 +994,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 3 | Crawl with limits: depth 2, page cap, robots.txt, rate limiting, timeouts | ✅ Done |
 | 4 | Save results to a database | ✅ Done |
 | 5 | API: start an investigation, get its graph as JSON | ✅ Done |
-| 6 | Draw an interactive graph from sample data | In progress |
+| 6 | Draw an interactive graph from sample data | ✅ Done |
 | 7 | Connect front end and back end, with live progress | Planned |
 | 8 | Inspect panel, link context, "earliest found" marker | Planned |
 | 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned (tests started) |

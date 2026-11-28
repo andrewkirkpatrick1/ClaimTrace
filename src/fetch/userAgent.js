@@ -7,7 +7,7 @@ to be a browser, so site owners can see what's visiting and find out
 more about it. robots.txt rules (Milestone 3) are matched against
 BOT_NAME.
 
-  User-Agent: ClaimTraceBot/0.5.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+  User-Agent: ClaimTraceBot/0.6.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 
 The version comes from package.json, and the link from package.json's
 "homepage" field. Until "homepage" is set, the link is left out.

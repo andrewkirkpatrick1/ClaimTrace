@@ -36,7 +36,7 @@ export const SIZE = Object.freeze({
   datedBottom: 290,
   axisY: 330,
   laneGap: 50, //     between the axis and the "date unknown" row
-  laneHeight: 140,
+  laneHeight: 160,
   bottomMargin: 20,
   topMargin: 20 //     kept above the highest page when the drawing is cropped (the "date unknown" row stays whole)
 })
@@ -48,6 +48,8 @@ export const LABEL_ROOM = 16
 // In the "date unknown" row, where left and right mean nothing, pages keep further
 // apart, so their labels sit side by side instead of on top of each other
 export const UNDATED_ROOM = 56
+// The top of the "date unknown" row holds its label ("No date found..."); pages stay below it
+export const LANE_LABEL_ROOM = 28
 
 // Where the axis may put ticks, in days before the newest page.
 // Each is labeled with the calendar date it stands for, not the offset.
@@ -184,7 +186,7 @@ export function computeLayout ({ nodes, edges }, { d3 }) {
 
   for (let step = 0; step < TICKS; step++) {
     simulation.tick()
-    for (const node of placed) keepInside(node, node.date ? [SIZE.datedTop, SIZE.datedBottom] : [lane.top + node.r + 8, lane.bottom - node.r - LABEL_ROOM], [left, right])
+    for (const node of placed) keepInside(node, node.date ? [SIZE.datedTop, SIZE.datedBottom] : [lane.top + LANE_LABEL_ROOM + node.r, lane.bottom - node.r - LABEL_ROOM], [left, right])
   }
 
   const finalNodes = placed.map(({ vx, vy, index, fx, ...node }) => node)

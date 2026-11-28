@@ -226,6 +226,49 @@ classDiagram
         }
     }
 
+    namespace page {
+        class app["app.js (browser)"] {
+            <<entry point>>
+            -INVESTIGATION_URL: /demo/fake-investigation.json
+            -selection: page, link or null
+            -select(selection)
+            -showDetails(details)
+        }
+        class graphModel["graph/graphModel.js"] {
+            <<module>>
+            +REACHED_STATUSES
+            +toGraph(pages, links) nodes, edges
+            +dateExtent(nodes) [oldest, newest] | null
+            +summarize(graph) counts
+            +formatDate(date) String
+        }
+        class layout["graph/layout.js"] {
+            <<module>>
+            +SIZE, LANE_LABEL_ROOM
+            +computeLayout(graph, d3) Layout
+            +dateScale(d3, extent, range) x(date)
+            +axisTicks(scale) Tick[]
+            +arrowEnds(source, target)
+        }
+        class draw["graph/draw.js"] {
+            <<module>>
+            +drawGraph(svg, layout, d3, onSelect) Drawing
+            +showSelection(selection)
+            +zoomBy(factor) / resetZoom()
+        }
+        class details["graph/details.js"] {
+            <<module>>
+            +selectionDetails(graph, selection) heading, rows | null
+            +selectionScope(edges, selection) pages, links
+            +safeHref(url) url | null
+        }
+        class zoom["graph/zoom.js"] {
+            <<module>>
+            +ZOOM_LIMITS: 1 to 8
+            +shouldZoom(event) Boolean
+        }
+    }
+
     namespace output {
         class consolePrinter["consolePrinter.js"] {
             <<module>>
@@ -275,6 +318,18 @@ classDiagram
     api ..> investigationStore : loadCrawl, listInvestigations
     api ..> staticFiles : page files, /vendor/
     staticFiles ..> httpJson : HttpError (404)
+    app ..> graphModel : toGraph, summarize
+    app ..> layout : computeLayout
+    app ..> draw : drawGraph, onSelect
+    app ..> details : selectionDetails
+    app ..> api : GET the investigation (from Milestone 7)
+    layout ..> graphModel : dateExtent
+    draw ..> details : selectionScope
+    draw ..> zoom : shouldZoom
+    draw ..> layout : LANE_LABEL_ROOM
+    details ..> graphModel : formatDate
+    staticFiles ..> app : sends public/
+
     crawlRunner ..> crawler : one crawl at a time
     crawlRunner ..> rateLimiter : one shared by every crawl
     crawlRunner ..> investigationStore : add, markRunning, finish, fail

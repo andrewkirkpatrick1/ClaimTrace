@@ -1,4 +1,5 @@
 import { formatDate } from './graphModel.js'
+import { LANE_LABEL_ROOM } from './layout.js'
 import { selectionScope } from './details.js'
 import { ZOOM_LIMITS, shouldZoom } from './zoom.js'
 
@@ -198,7 +199,7 @@ function drawLane (parent, { lane, width }) {
   group.append('text')
     .attr('class', 'lane-label')
     .attr('x', 22)
-    .attr('y', lane.top + 18)
+    .attr('y', lane.top + LANE_LABEL_ROOM - 10) // the label's baseline, in the room layout.js keeps free
     .text('No date found (left and right mean nothing in this row)')
 }
 
