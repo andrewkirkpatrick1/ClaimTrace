@@ -229,8 +229,12 @@ classDiagram
     namespace page {
         class app["app.js (browser)"] {
             <<entry point>>
-            -INVESTIGATION_URL: /demo/fake-investigation.json
+            -DEMO_DATA_URL: /demo/fake-investigation.json
             -selection: page, link or null
+            -showView(address)
+            -followInvestigation(id)
+            -submitForm(event)
+            -showResult(answer)
             -select(selection)
             -showDetails(details)
         }
@@ -345,7 +349,10 @@ classDiagram
     app ..> layout : computeLayout
     app ..> draw : drawGraph, onSelect
     app ..> details : selectionDetails
-    app ..> messages : doneText
+    app ..> messages : progressText, doneText, failureText
+    app ..> address : readAddress, investigationAddress
+    app ..> apiClient : startInvestigation, getInvestigation
+    app ..> polling : nextPoll
     messages ..> graphModel : formatDate
     messages ..> details : STATUS_TEXT
     apiClient ..> api : POST and GET /api/investigations

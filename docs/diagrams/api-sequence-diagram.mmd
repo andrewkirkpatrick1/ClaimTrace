@@ -1,10 +1,10 @@
 ---
-title: ClaimTrace - starting an investigation through the API and following it
+title: ClaimTrace - starting an investigation from the page and following it
 ---
 sequenceDiagram
     autonumber
 
-    actor Visitor as Visitor (curl, later the page)
+    actor Visitor as The page (app.js), or curl
     participant API as api.js
     participant Json as httpJson
     participant Check as requestValidation
@@ -14,6 +14,7 @@ sequenceDiagram
 
     Note over API,Store: At startup serve.js listens, then markUnfinishedInterrupted():<br/>crawls the last server left queued or running become failed + interrupted
 
+    Note over Visitor: the form: startInvestigation (apiClient.js)
     Visitor->>API: POST /api/investigations { url, depth }
     Note over API: findRoute(method, path): unknown path = 404, wrong method = 405 + Allow
     API->>Json: readJsonBody(req)
@@ -39,6 +40,7 @@ sequenceDiagram
     Note over Runner: pushes { id, url, depth } on the line, starts the loop if it isn't running
     Runner-->>API: { accepted: true, id, status, queuePosition }
     API-->>Visitor: 202 Accepted, Location: /api/investigations/id
+    Note over Visitor: history.pushState to /?investigation=id
 
     par the runner, in the background, one crawl at a time
         loop while the line has crawls
@@ -55,8 +57,8 @@ sequenceDiagram
                 Note over Runner: event error, logged. The next crawl still runs
             end
         end
-    and the visitor, about once a second
-        loop until status is done or failed
+    and the page, about once a second (setTimeout after each answer)
+        loop until status is done or failed, or nextPoll gives up
             Visitor->>API: GET /api/investigations/id
             Note over API: readInvestigationId: anything but 1, 2, 3... = 404
             API->>Store: loadCrawl(id)
@@ -68,7 +70,8 @@ sequenceDiagram
             API->>Runner: progressOf(id)
             Runner-->>API: { queuePosition, pagesFetched, pagesWaiting, maxPages, elapsedMs }, or null once finished
             API-->>Visitor: 200 { investigation, progress, pages, links }
-            Note over Visitor: pages and links stay [] until done or failed
+            Note over Visitor: nextPoll (polling.js): queued or running = progressText, ask again in 1 s<br/>no answer or 5xx = ask again after 2, 4, 8, 16 s, then Try again
             Note over API: a 200 here gets no log line (shouldLog)
         end
+        Note over Visitor: done = toGraph, computeLayout, drawGraph<br/>failed = failureText and Start it again
     end
