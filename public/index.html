@@ -39,7 +39,14 @@
       <p id="form-message" class="form-message" role="alert"></p>
     </form>
 
-    <p id="status"></p>
+    <!-- How the investigation is going, or what it found. Not read out by screen
+         readers as it changes (once a second while a crawl runs would be noise);
+         the final sentence goes to #announcer instead -->
+    <div class="status-row">
+      <p id="status"></p>
+      <button type="button" id="status-action" hidden></button>
+    </div>
+    <p id="announcer" class="visually-hidden" role="status"></p>
 
     <!-- The graph and the details box, shown once there's an investigation to draw -->
     <div id="result" hidden>

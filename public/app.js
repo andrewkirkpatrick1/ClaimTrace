@@ -3,21 +3,25 @@ import { computeLayout } from './graph/layout.js'
 import { drawGraph } from './graph/draw.js'
 import { selectionDetails } from './graph/details.js'
 import { ZOOM_LIMITS } from './graph/zoom.js'
-import { doneText } from './investigation/messages.js'
+import { doneText, progressText, failureText } from './investigation/messages.js'
 import { readAddress, investigationAddress } from './investigation/address.js'
-import { startInvestigation } from './investigation/apiClient.js'
+import { startInvestigation, getInvestigation } from './investigation/apiClient.js'
+import { nextPoll, FIRST_POLL } from './investigation/polling.js'
 
 // The graph page's starting point. It shows what the page's address asks for
-// (address.js): the form on its own, the made-up example, or one investigation.
-// The form starts an investigation and moves the page to that investigation's
-// own address. The decisions are in the pure modules in graph/ and
-// investigation/; this file does what only a browser can: the page's
-// elements, the address bar, and drawing.
+// (address.js): the form on its own, the made-up example, or one investigation,
+// which it follows until it has finished and then draws. The form starts an
+// investigation and moves the page to that investigation's own address. The
+// decisions are in the pure modules in graph/ and investigation/; this file
+// does what only a browser can: the page's elements, the address bar, timers
+// and drawing.
 
 // The made-up investigation, in exactly the shape GET /api/investigations/:id returns
 const DEMO_DATA_URL = '/demo/fake-investigation.json'
 
 const status = document.querySelector('#status')
+const statusAction = document.querySelector('#status-action')
+const announcer = document.querySelector('#announcer')
 const form = document.querySelector('#start-form')
 const urlInput = document.querySelector('#url')
 const startButton = document.querySelector('#start-button')
@@ -31,6 +35,8 @@ let graph = null //     the drawn investigation's nodes and edges, or null
 let drawing = null //   what drawGraph returned: showSelection, zoomBy, resetZoom
 let selection = null // what's selected in the graph, or null
 let sending = false //  true while the form's request is on its way
+let pollTimer = null // the timer for the next question to the server, while following one
+let whenVisible = null // a question held back while the tab is hidden, asked when it's shown
 
 // Counts the views shown. Work that waits (loading the example) notes the number
 // when it starts and does nothing if it has changed by the time it's back: the
@@ -43,15 +49,18 @@ showView(address)
 Functionality: Shows what an address asks for (readAddress's answer):
     form           the form, nothing else
     demo           the made-up investigation, drawn
-    investigation  for now, only that it has started: following it
-                   and drawing it come in Milestone 7, step 4
+    investigation  followed until it has finished, then drawn (or
+                   why it failed shown)
     badAddress     says the address doesn't name an investigation
   The form stays on the page in every view, so another investigation
   can be started from anywhere.
 *************************************************************/
 async function showView (address) {
   const thisView = ++viewNumber
+  stopFollowing()
   hideResult()
+  hideAction()
+  announcer.textContent = ''
 
   switch (address.view) {
     case 'demo': {
@@ -66,7 +75,7 @@ async function showView (address) {
       return
     }
     case 'investigation':
-      status.textContent = `Investigation ${address.id} has started. Following it here comes in the next step.`
+      followInvestigation(address.id, thisView)
       return
     case 'badAddress':
       status.textContent = `"${address.text}" isn't an investigation's number, so there's nothing to show here. Start a new one above.`
@@ -74,6 +83,106 @@ async function showView (address) {
     default:
       status.textContent = ''
   }
+}
+
+/*************************************************************
+followInvestigation(id, thisView)
+Functionality: Asks the server how investigation id is going, shows
+  the answer, and asks again until it has finished: then draws it, or
+  says why it failed. What to do after each answer is nextPoll's
+  decision (polling.js); this only carries it out.
+
+  - Asks again with setTimeout once each answer is back, never on a
+    fixed beat (setInterval), so a slow answer can't have the next
+    question sent before it arrives.
+  - While the tab is hidden, a question that comes due is held back
+    and asked as soon as the tab is shown again: nobody is looking,
+    and a page left open in a background tab shouldn't ask the server
+    once a second all day.
+  - Stops as soon as the visitor moves to another view (showView calls
+    stopFollowing, and an answer for an old view is ignored).
+*************************************************************/
+function followInvestigation (id, thisView) {
+  let state = FIRST_POLL
+  status.textContent = `Loading investigation ${id}…`
+
+  const ask = async () => {
+    pollTimer = null
+    if (thisView !== viewNumber) return
+    if (document.hidden) {
+      whenVisible = ask
+      return
+    }
+
+    const answer = await getInvestigation(id)
+    if (thisView !== viewNumber) return
+    const next = nextPoll(state, answer)
+    state = next.state
+    const { action } = next
+
+    switch (action.type) {
+      case 'wait':
+        status.textContent = answer.ok
+          ? progressText(answer.body.investigation, answer.body.progress)
+          // The reason is kept for when it gives up; until then, only that it's retrying
+          : `Having trouble reaching the server. Trying again in ${action.delayMs / 1000} s…`
+        pollTimer = setTimeout(ask, action.delayMs)
+        return
+      case 'draw':
+        showResult(answer.body)
+        announce(status.textContent)
+        return
+      case 'failed':
+        showFailure(answer.body)
+        return
+      case 'notFound':
+        status.textContent = `${action.message.replace(/\.$/, '')}. Start a new investigation above.`
+        announce(status.textContent)
+        return
+      default: // giveUp
+        status.textContent = action.message
+        showAction('Try again', () => showView(readAddress(location.search)))
+        announce(status.textContent)
+    }
+  }
+
+  ask()
+}
+
+function stopFollowing () {
+  clearTimeout(pollTimer)
+  pollTimer = null
+  whenVisible = null
+}
+
+// A failed investigation: why, and a button that fills in the form to start it
+// again (the visitor still presses Trace it, so nothing starts by surprise)
+function showFailure ({ investigation, pages }) {
+  status.textContent = failureText(investigation, pages)
+  showAction('Start it again', () => {
+    urlInput.value = investigation.startUrl
+    form.elements.depth.value = String(investigation.maxDepth)
+    formMessage.textContent = ''
+    startButton.focus()
+  })
+  announce(status.textContent)
+}
+
+// The button next to the status line, doing onClick when pressed
+function showAction (label, onClick) {
+  statusAction.textContent = label
+  statusAction.onclick = onClick
+  statusAction.hidden = false
+}
+
+function hideAction () {
+  statusAction.hidden = true
+  statusAction.onclick = null
+}
+
+// A screen reader reads this out once (role="status"), unlike the status line
+function announce (text) {
+  announcer.textContent = text
 }
 
 // The made-up investigation from public/demo/: { body } or { error }
@@ -210,5 +319,12 @@ document.addEventListener('keydown', event => {
 })
 // Back and Forward change the address without loading the page: show what it says now
 window.addEventListener('popstate', () => showView(readAddress(location.search)))
+// A question held back while the tab was hidden is asked as soon as it's shown
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !whenVisible) return
+  const ask = whenVisible
+  whenVisible = null
+  ask()
+})
 
 showView(readAddress(location.search))

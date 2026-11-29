@@ -52,6 +52,41 @@ main {
   display: none;
 }
 
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.status-row #status {
+  margin: 0.5rem 0;
+}
+
+/* "Start it again" or "Try again", next to a status that needs it */
+#status-action {
+  padding: 0.3rem 0.8rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--lane);
+  border: 1px solid var(--unreached);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* On the page for screen readers, but not drawn */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* The form that starts an investigation */
 
 .start-form {

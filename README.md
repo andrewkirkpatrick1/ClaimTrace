@@ -822,11 +822,34 @@ Milestone 7 connects the page to real crawls. The parts that decide things are p
 | Address | Shows |
 |---|---|
 | `/` | the form |
-| `/?investigation=7` | investigation 7 (step 4 follows it and draws it) |
+| `/?investigation=7` | investigation 7: followed until it has finished, then drawn (at once if it already has) |
 | `/?demo` | the made-up investigation, labeled as made up |
 | `/?investigation=abc` | that it isn't an investigation's number |
 
 Work that waits, like loading the example, notes which view it was started for, and does nothing if the visitor has moved on by the time it's back, so a late answer never draws over what they're looking at now. The zoom buttons and Escape are set up once and act on whatever is drawn at the time.
+
+**Following an investigation** (`followInvestigation` in `app.js`). It asks `GET /api/investigations/7`, hands the answer to `nextPoll`, and does what it says:
+
+- **Queued or running:** show the progress line and ask again a second later. The next question is set up with `setTimeout` once each answer is back, never on a fixed beat (`setInterval`), so a slow answer can't have the next question sent before it arrives.
+- **Done:** draw it, with its summary in the status line. Reopening a finished investigation's address draws it at once, with no crawl.
+- **Failed:** say why, with a **Start it again** button that fills the form with the same address and depth and puts the cursor on Trace it. It doesn't start the crawl itself, so nothing starts by surprise.
+- **No answer, or a server error:** "Having trouble reaching the server. Trying again in 4 s…", backing off 2, 4, 8, then 16 s. After that it stops with the reason and a **Try again** button.
+- **No such investigation:** say so; the form is right there.
+- **While the tab is hidden**, a question that comes due is held back, and asked as soon as the tab is shown again (`visibilitychange`). A page left open in a background tab shouldn't ask the server once a second all day.
+- **Leaving the view** (Back, the example link, a new investigation) stops it: the timer is cleared, and an answer for a view that's gone is ignored.
+
+**Screen readers** don't hear the progress line change once a second: that would be constant noise. The line that ends it (what was found, why it failed, that it gave up) also goes to a hidden `role="status"` element, which is read out once.
+
+A real run, as the page showed it (CNN's Hurricane Isaias live blog, depth 2):
+
+```
+0.2 s   Fetching the article… · 0 s
+1.2 s   Fetched 2 of 6 pages found so far · 1 s
+3.2 s   Fetched 6 of 16 pages found so far · 3 s
+8.3 s   Fetched 11 of 16 pages found so far · 8 s
+13.3 s  Fetched 15 of 16 pages found so far · 13 s
+14.3 s  22 pages (14 reached) and 21 links. Dated from 8 Jul 2011 to 9 Oct 2026; 13 pages have no date.
+```
 
 | File | What it does |
 |---|---|
