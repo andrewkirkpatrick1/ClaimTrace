@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatServerEvent, logServerEvent } from '../../src/output/serverLog.js'
+import { formatServerEvent, logServerEvent, shouldLog } from '../../src/output/serverLog.js'
 
 const TIME = new Date('2026-11-19T14:03:30.101Z')
 const STAMP = '2026-11-19T14:03:30.101Z  '
@@ -49,4 +49,28 @@ test('logServerEvent writes each line, with a line break, to the stream it belon
   logServerEvent({ type: 'error', error: 'oops' }, options)
 
   assert.deepEqual(written, { stdout: STAMP + 'stopped\n', stderr: STAMP + 'error: oops\n' })
+})
+
+test('shouldLog leaves out only successful GETs of one investigation, the page\'s progress checks', () => {
+  const request = (method, path, status) => ({ type: 'request', method, path, status, ms: 1 })
+  assert.equal(shouldLog(request('GET', '/api/investigations/7', 200)), false)
+
+  const logged = [
+    request('GET', '/api/investigations/7', 404), //  not there: worth knowing
+    request('GET', '/api/investigations/7', 500), //  a bug
+    request('POST', '/api/investigations', 202),
+    request('GET', '/api/investigations', 200), //    the list, not one investigation
+    request('GET', '/api/investigations/7/x', 404),
+    request('GET', '/', 200),
+    request('DELETE', '/api/investigations/7', 405),
+    // Neither is answered 200 today, but if one ever is, it isn't a progress check
+    request('PATCH', '/api/investigations/7', 200),
+    request('GET', '/api/investigations/7/pages', 200),
+    { type: 'started', id: 7, url: 'https://www.example.com/story' },
+    { type: 'finished', id: 7, status: 'done', pages: 19 },
+    { type: 'error', id: 7, error: new Error('oops') }
+  ]
+  for (const event of logged) {
+    assert.equal(shouldLog(event), true, JSON.stringify(event))
+  }
 })

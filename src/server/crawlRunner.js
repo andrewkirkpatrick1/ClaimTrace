@@ -51,8 +51,9 @@ IN:  db           - database handle from openDatabase
                     (a new createRateLimiter() unless one is given).
      crawl        - the crawl function (default the real one; tests
                     swap it for one that throws)
-     now          - clock for the times saved in the database (default
-                    the current time; tests pass a fake)
+     now          - clock for the times saved in the database and for
+                    progress's elapsedMs (default the current time;
+                    tests pass a fake)
      onEvent      - told when a crawl starts, finishes or goes wrong,
                     for log lines (the runner prints nothing itself):
                       { type: 'started', id, url }
@@ -73,7 +74,7 @@ export function createCrawlRunner ({
   const rateLimiter = crawlOptions.rateLimiter ?? createRateLimiter()
 
   const waiting = [] //  { id, url, depth } for each crawl in line, first in line first
-  let current = null //  { id, pagesFetched, pagesWaiting } for the crawl that's running
+  let current = null //  { id, startedAt, pagesFetched, pagesWaiting } for the crawl that's running
   let claimed = 0 //     spots in line taken by submits still saving their row
   let running = false // true while the loop is working through the line
   let loop = null //     the loop's promise, for idle()
@@ -127,7 +128,7 @@ export function createCrawlRunner ({
     waiting.push({ id, url, depth })
     startLoop()
 
-    const { queuePosition } = progressOf(id)
+    const queuePosition = queuePositionOf(id)
     const status = queuePosition === null ? INVESTIGATION_STATUS.RUNNING : INVESTIGATION_STATUS.QUEUED
     return { accepted: true, id, status, queuePosition }
   }
@@ -136,24 +137,35 @@ export function createCrawlRunner ({
   progressOf(id)
   Functionality: How far a queued or running crawl has got.
 
-  OUT: { queuePosition, pagesFetched, pagesWaiting, maxPages }
+  OUT: { queuePosition, pagesFetched, pagesWaiting, maxPages, elapsedMs }
          queuePosition - place in line (1 = next), null once running
          pagesFetched  - pages fetched so far (counts toward maxPages)
-         pagesWaiting  - links found and waiting to be fetched. crawl()
-                         counts them as each page is recorded, before
-                         that page's own links are added, so it runs
-                         one page behind
+         pagesWaiting  - pages found and not fetched yet, the one being
+                         fetched now included, so pagesFetched +
+                         pagesWaiting is every page found so far (it can
+                         go past maxPages: the crawl stops at the cap)
+         elapsedMs     - how long it has been running, by the server's
+                         clock (a visitor's clock could be off), or
+                         null while it's waiting in line
        or null if this runner has no such crawl waiting or running:
        it has finished (the saved investigation says how it went) or
        was never submitted here
   *************************************************************/
   function progressOf (id) {
     if (current?.id === id) {
-      return { queuePosition: null, pagesFetched: current.pagesFetched, pagesWaiting: current.pagesWaiting, maxPages }
+      const { pagesFetched, pagesWaiting, startedAt } = current
+      return { queuePosition: null, pagesFetched, pagesWaiting, maxPages, elapsedMs: now() - startedAt }
     }
+    const queuePosition = queuePositionOf(id)
+    if (queuePosition === null) return null
+    return { queuePosition, pagesFetched: 0, pagesWaiting: 0, maxPages, elapsedMs: null }
+  }
+
+  // Place in line (1 = next), or null if it isn't waiting. Kept apart from
+  // progressOf so submit can use it without reading the clock.
+  function queuePositionOf (id) {
     const index = waiting.findIndex(job => job.id === id)
-    if (index === -1) return null
-    return { queuePosition: index + 1, pagesFetched: 0, pagesWaiting: 0, maxPages }
+    return index === -1 ? null : index + 1
   }
 
   /*************************************************************
@@ -185,9 +197,12 @@ export function createCrawlRunner ({
   // Runs one crawl and saves it. Never throws: whatever goes wrong is saved
   // as a failed investigation and reported, and the next crawl still runs.
   async function runOne ({ id, url, depth }) {
-    current = { id, pagesFetched: 0, pagesWaiting: 0 }
+    // The same time is saved as started_at and used for elapsedMs. Until crawl()
+    // first reports, the start page is the one page waiting.
+    const startedAt = now()
+    current = { id, startedAt, pagesFetched: 0, pagesWaiting: 1 }
     try {
-      await markRunning(db, id, { now: now() })
+      await markRunning(db, id, { now: startedAt })
       report({ type: 'started', id, url })
 
       const result = await crawl(url, {
@@ -196,9 +211,9 @@ export function createCrawlRunner ({
         maxPages,
         timeLimitMs,
         rateLimiter,
-        onPage: ({ fetched, waiting: urlsWaiting }) => {
+        onProgress: ({ fetched, waiting: pagesWaiting }) => {
           current.pagesFetched = fetched
-          current.pagesWaiting = urlsWaiting
+          current.pagesWaiting = pagesWaiting
         }
       })
       await finishCrawl(db, id, result)

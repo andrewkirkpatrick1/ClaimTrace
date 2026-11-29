@@ -4,7 +4,7 @@ import { createCrawlRunner } from './server/crawlRunner.js'
 import { createRateLimiter } from './crawl/rateLimiter.js'
 import { openDatabase, closeDatabase } from './db/database.js'
 import { markUnfinishedInterrupted } from './db/investigationStore.js'
-import { logServerEvent } from './output/serverLog.js'
+import { logServerEvent, shouldLog } from './output/serverLog.js'
 
 /*************************************************************
 serve.js
@@ -59,9 +59,10 @@ async function main () {
 
   // Once the database is closed on the way out, the running crawl can only fail to
   // save (it's marked interrupted already), so what it reports then isn't logged
+  // (shouldLog leaves out the page's once-a-second progress checks)
   let closed = false
   const log = event => {
-    if (!closed) logServerEvent(event)
+    if (!closed && shouldLog(event)) logServerEvent(event)
   }
 
   const runner = createCrawlRunner({ db, crawlOptions: { rateLimiter: createRateLimiter({ minDelayMs }) }, onEvent: log })

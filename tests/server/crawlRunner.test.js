@@ -18,6 +18,14 @@ const WEB = {
 
 const fakeWeb = fakeGetHtml(WEB)
 
+// A clock that only moves when the test moves it
+function handClock (start = '2026-11-18T09:00:00Z') {
+  let ms = Date.parse(start)
+  const now = () => new Date(ms)
+  now.advance = byMs => { ms += byMs }
+  return now
+}
+
 // A clock for the database times that moves on a minute each time it's read
 function minuteClock (start = '2026-11-18T09:00:00Z') {
   let minutes = 0
@@ -82,8 +90,8 @@ test('crawls run one at a time, in the order they were submitted', async () => {
   // The first crawl's start page is being fetched; the others wait in line
   await gate.requested()
   assert.deepEqual([await statusOf(db, 1), await statusOf(db, 2), await statusOf(db, 3)], ['running', 'queued', 'queued'])
-  assert.deepEqual(runner.progressOf(2), { queuePosition: 1, pagesFetched: 0, pagesWaiting: 0, maxPages: 25 })
-  assert.deepEqual(runner.progressOf(3), { queuePosition: 2, pagesFetched: 0, pagesWaiting: 0, maxPages: 25 })
+  assert.deepEqual(runner.progressOf(2), { queuePosition: 1, pagesFetched: 0, pagesWaiting: 0, maxPages: 25, elapsedMs: null })
+  assert.deepEqual(runner.progressOf(3), { queuePosition: 2, pagesFetched: 0, pagesWaiting: 0, maxPages: 25, elapsedMs: null })
 
   await letEverythingThrough(gate, runner)
 
@@ -96,28 +104,52 @@ test('crawls run one at a time, in the order they were submitted', async () => {
 
 test('progressOf follows the running crawl page by page, and the line moves up', async () => {
   const gate = gatedGetHtml(fakeWeb)
-  const { db, runner } = await newRunner({ crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
-  await runner.submit({ url: A_START, depth: 1 })
+  const now = handClock()
+  const { db, runner } = await newRunner({ now, crawlOptions: { getHtml: gate.getHtml, robots: allowAllRobots, rateLimiter: noWaiting } })
+  await runner.submit({ url: A_START, depth: 1 }) // starts at once, at 09:00:00
   await runner.submit({ url: C_START, depth: 1 })
+  const running = (pagesFetched, pagesWaiting, elapsedMs) => ({ queuePosition: null, pagesFetched, pagesWaiting, maxPages: 25, elapsedMs })
 
-  await gate.requested() // A's start page
-  assert.deepEqual(runner.progressOf(1), { queuePosition: null, pagesFetched: 0, pagesWaiting: 0, maxPages: 25 })
-
-  gate.release()
-  await gate.requested() // a.example/one: the start page is done. crawl() counted what was
-  //                        waiting before adding the start page's own two links
-  assert.deepEqual(runner.progressOf(1), { queuePosition: null, pagesFetched: 1, pagesWaiting: 0, maxPages: 25 })
+  await gate.requested() // A's start page: the one page found so far
+  now.advance(1500)
+  assert.deepEqual(runner.progressOf(1), running(0, 1, 1500))
 
   gate.release()
-  await gate.requested() // b.example/two: one fetched since, one link still waiting
-  assert.deepEqual(runner.progressOf(1), { queuePosition: null, pagesFetched: 2, pagesWaiting: 1, maxPages: 25 })
+  await gate.requested() // a.example/one: the start page is done and both its links
+  //                        are waiting, the one being fetched included
+  now.advance(1500)
+  assert.deepEqual(runner.progressOf(1), running(1, 2, 3000))
 
   gate.release()
-  await gate.requested() // C's start page: A is finished and C has moved up from first in line to running
+  await gate.requested() // b.example/two: two fetched, the last one waiting
+  now.advance(1500)
+  assert.deepEqual(runner.progressOf(1), running(2, 1, 4500))
+
+  gate.release()
+  await gate.requested() // C's start page: A is finished and C has moved up from
+  //                        first in line to running, its time counted from now
   assert.equal(runner.progressOf(1), null)
-  assert.deepEqual(runner.progressOf(2), { queuePosition: null, pagesFetched: 0, pagesWaiting: 0, maxPages: 25 })
+  now.advance(200)
+  assert.deepEqual(runner.progressOf(2), running(0, 1, 200))
 
   gate.release()
+  await runner.idle()
+  await closeDatabase(db)
+})
+
+test('a running crawl that hasn\'t reported yet counts its start page as the one page waiting', async () => {
+  let letCrawlGo
+  const held = new Promise(resolve => { letCrawlGo = resolve })
+  // Holds back before crawl() starts, so it hasn't called onProgress yet
+  const slowToStart = async (url, options) => {
+    await held
+    return crawl(url, options)
+  }
+  const { db, runner } = await newRunner({ now: handClock(), crawl: slowToStart })
+  await runner.submit({ url: A_START, depth: 1 })
+
+  assert.deepEqual(runner.progressOf(1), { queuePosition: null, pagesFetched: 0, pagesWaiting: 1, maxPages: 25, elapsedMs: 0 })
+  letCrawlGo()
   await runner.idle()
   await closeDatabase(db)
 })

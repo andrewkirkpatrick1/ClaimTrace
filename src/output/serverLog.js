@@ -1,7 +1,8 @@
 /*************************************************************
 Server log
-The server's log lines: one per request, per crawl starting or
-finishing, and per step of starting up and shutting down. Each starts
+The server's log lines: one per request (except the page's progress
+checks, see shouldLog), per crawl starting or finishing, and per step
+of starting up and shutting down. Each starts
 with the time, so a log read later says when things happened:
 
   2026-11-19T14:03:30.101Z  POST /api/investigations 202 3 ms
@@ -37,6 +38,28 @@ OUT: { stream: 'stdout' | 'stderr', text } - text has no line break at the end
 export function formatServerEvent (event, time) {
   const stream = event.type === 'error' ? 'stderr' : 'stdout'
   return { stream, text: `${time.toISOString()}  ${describe(event)}` }
+}
+
+// GET /api/investigations/<id>, the address the page asks for progress
+const ONE_INVESTIGATION = /^\/api\/investigations\/[^/]+$/
+
+/*************************************************************
+shouldLog(event)
+Functionality: Whether an event gets a log line. Every one does,
+  except a successful (200) GET of one investigation: the page asks
+  for one about once a second while its crawl runs, and a line for
+  each would bury everything else. The crawl's own started and
+  finished lines still say what happened, and a GET of an
+  investigation that isn't there (404) or that fails (500) is still
+  logged.
+
+IN:  event - see formatServerEvent
+OUT: true or false
+*************************************************************/
+export function shouldLog (event) {
+  // Only request events have a method, so no need to check the type as well
+  const isProgressCheck = event.method === 'GET' && event.status === 200 && ONE_INVESTIGATION.test(event.path)
+  return !isProgressCheck
 }
 
 /*************************************************************

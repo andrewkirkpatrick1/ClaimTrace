@@ -43,9 +43,9 @@ sequenceDiagram
     par the runner, in the background, one crawl at a time
         loop while the line has crawls
             Runner->>Store: markRunning(id) (queued -> running, real started_at)
-            Runner->>Crawl: crawl(url, { maxDepth, maxPages 25, timeLimitMs 90 s, shared rateLimiter, onPage })
+            Runner->>Crawl: crawl(url, { maxDepth, maxPages 25, timeLimitMs 90 s, shared rateLimiter, onProgress })
             Note over Crawl: see the crawl sequence diagram
-            Crawl-->>Runner: onPage: pagesFetched, pagesWaiting (kept in memory)
+            Crawl-->>Runner: onProgress before each page: pagesFetched, pagesWaiting (kept in memory)
             alt the crawl finished
                 Crawl-->>Runner: { investigation, pages, links }
                 Runner->>Store: finishCrawl(id, result): one transaction, row + pages + links
@@ -66,8 +66,9 @@ sequenceDiagram
             end
             Store-->>API: { investigation, pages, links }
             API->>Runner: progressOf(id)
-            Runner-->>API: { queuePosition, pagesFetched, pagesWaiting, maxPages }, or null once finished
+            Runner-->>API: { queuePosition, pagesFetched, pagesWaiting, maxPages, elapsedMs }, or null once finished
             API-->>Visitor: 200 { investigation, progress, pages, links }
             Note over Visitor: pages and links stay [] until done or failed
+            Note over API: a 200 here gets no log line (shouldLog)
         end
     end

@@ -18,7 +18,7 @@ import {
 export const CRAWL_DEFAULTS = Object.freeze({ maxDepth: 2, maxPages: 25, timeLimitMs: 90_000 })
 
 /*************************************************************
-crawl(startUrl, { maxDepth, maxPages, timeLimitMs, getHtml, robots, rateLimiter, now, onPage, onWait })
+crawl(startUrl, { maxDepth, maxPages, timeLimitMs, getHtml, robots, rateLimiter, now, onPage, onProgress, onWait })
 Functionality: Breadth-first crawl from one article. Visits the start
   page (depth 0), then every page it links to (depth 1), then the
   pages those link to (depth 2), until maxDepth or the page cap.
@@ -68,6 +68,15 @@ IN:  startUrl
                    { page, depth, fetched, maxPages, waiting, repeat, requested }
                    requested is false for pages that were never fetched
                    (out of scope or blocked by robots.txt)
+     onProgress  - called before each page is started, for a progress
+                   line ("fetched 8 of 19 pages found so far"):
+                   { fetched, waiting, maxPages }
+                   waiting counts every url in the queue, including the
+                   one about to be started, so fetched + waiting is how
+                   many pages the crawl knows of so far. Unlike onPage's
+                   waiting it's never behind: the last page's links are
+                   already queued. (onPage is called before they're
+                   added, so its own line can be printed first.)
      onWait      - called just before waiting for a host, for progress
                    updates: { url, host, ms, crawlDelay }
 OUT: { investigation, pages, links }
@@ -85,6 +94,7 @@ export async function crawl (startUrl, options = {}) {
     rateLimiter = createRateLimiter(),
     now = () => performance.now(),
     onPage = () => {},
+    onProgress = () => {},
     onWait = () => {}
   } = options
   checkLimits(maxDepth, maxPages, timeLimitMs)
@@ -128,6 +138,10 @@ export async function crawl (startUrl, options = {}) {
   addUrl(startUrl, 0)
 
   while (queue.length > 0 && fetched < maxPages) {
+    // At the top of the loop, every way through the last page (fetched, blocked,
+    // skipped as a repeat) has finished, its links included
+    onProgress({ fetched, waiting: queue.length, maxPages })
+
     // Checked before taking the next url, so it stays in the queue and is counted as unfollowed
     if (now() - startedAt >= timeLimitMs) {
       outOfTime = true

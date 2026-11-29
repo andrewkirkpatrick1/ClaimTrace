@@ -289,6 +289,7 @@ classDiagram
         class serverLog["serverLog.js"] {
             <<module>>
             +formatServerEvent(event, time) Line
+            +shouldLog(event) Boolean
             +logServerEvent(event)
         }
     }

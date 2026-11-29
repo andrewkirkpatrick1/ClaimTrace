@@ -178,6 +178,12 @@ test('runs a real crawl in the background: POST, then GET until it\'s done', asy
   await serve.waitFor(/crawl 1 started: http:\/\/127\.0\.0\.1:\d+\/start\n/)
   await serve.waitFor(/crawl 1 finished: done, 3 pages\n/)
 
+  // The GETs asking how it was going aren't logged (shouldLog), but a 404 is.
+  // Its line also shows the earlier GETs' lines would be there by now.
+  await api(serve.url('/api/investigations/99'))
+  await serve.waitFor(/Z {2}GET \/api\/investigations\/99 404 \d+ ms\n/)
+  assert.doesNotMatch(serve.output().stdout, /GET \/api\/investigations\/1 /)
+
   serve.child.kill('SIGTERM')
   assert.equal((await serve.exited).code, 0)
 })

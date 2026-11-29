@@ -141,12 +141,15 @@ test('GET while crawls are running or waiting gives their progress, and no pages
   assert.equal(running.status, 200)
   assert.equal(running.body.investigation.status, 'running')
   assert.equal(running.body.investigation.finishedAt, null)
-  assert.deepEqual(running.body.progress, { queuePosition: null, pagesFetched: 1, pagesWaiting: 0, maxPages: 25 })
+  // elapsedMs is by the server's real clock here, so only its type is known
+  const { elapsedMs, ...counts } = running.body.progress
+  assert.deepEqual(counts, { queuePosition: null, pagesFetched: 1, pagesWaiting: 2, maxPages: 25 })
+  assert.ok(Number.isInteger(elapsedMs) && elapsedMs >= 0, `elapsedMs ${elapsedMs}`)
   assert.deepEqual([running.body.pages, running.body.links], [[], []])
 
   const waiting = await getJson(api, '/api/investigations/2')
   assert.equal(waiting.body.investigation.status, 'queued')
-  assert.deepEqual(waiting.body.progress, { queuePosition: 1, pagesFetched: 0, pagesWaiting: 0, maxPages: 25 })
+  assert.deepEqual(waiting.body.progress, { queuePosition: 1, pagesFetched: 0, pagesWaiting: 0, maxPages: 25, elapsedMs: null })
 
   await letEverythingThrough(gate, api.runner)
   const done = await getJson(api, '/api/investigations/2')

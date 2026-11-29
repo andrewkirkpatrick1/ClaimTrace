@@ -227,6 +227,7 @@ Each value comes from the first place that has it, and the title and date record
 - **Out-of-scope links** (see [Scope](#scope)) become pages with status `outOfScope` as soon as they're found. They're never requested or queued, so they don't use up the page cap, but the link to them is kept in the graph.
 - The **page cap** (`--max-pages`, default 25) counts every fetch (request made), failed ones included. When it stops a crawl, the pages that were found but not visited are counted and reported.
 - The **time limit** (90 s) is checked before each page is started. When it stops a crawl, the pages still queued are counted and reported the same way. A page already started is finished, so a crawl can run a few seconds past 90 s. See [Speed](#speed).
+- **Progress** comes through two callbacks. `onPage` is called after each page, with the page, for the command line's progress line. `onProgress` is called before each page is started, with `{ fetched, waiting, maxPages }`, for the [server's progress](#api): by then the last page's links are queued, so `fetched + waiting` is every page found so far, the one about to be fetched included.
 - The result is an **Investigation** (status, times, pages fetched, time spent waiting between requests, pages left unvisited, why it stopped), the **Pages** visited, and the **Links** between them. Links to pages that were never visited are left out of the graph and counted instead.
 
 ```
@@ -518,13 +519,23 @@ The web API (`src/server/api.js`) is how the page will start investigations and 
 ```json
 {
   "investigation": { "id": 7, "startUrl": "https://...", "status": "running", "finishedAt": null, ... },
-  "progress": { "queuePosition": null, "pagesFetched": 8, "pagesWaiting": 11, "maxPages": 25 },
+  "progress": { "queuePosition": null, "pagesFetched": 8, "pagesWaiting": 11, "maxPages": 25, "elapsedMs": 9420 },
   "pages": [],
   "links": []
 }
 ```
 
-While the crawl is queued or running, `progress` says how far it has got and `pages` and `links` are empty. Once `status` is `done` or `failed`, `progress` is `null` and the whole crawl is there. A `failed` investigation is still a `200`: the request worked, and the failure is what it found. The page will ask every second or so until the status changes.
+While the crawl is queued or running, `progress` says how far it has got and `pages` and `links` are empty. Once `status` is `done` or `failed`, `progress` is `null` and the whole crawl is there.
+
+| `progress` field | |
+|---|---|
+| `queuePosition` | place in line (1 = next), `null` once it's running |
+| `pagesFetched` | pages fetched so far (the 25-page cap counts these) |
+| `pagesWaiting` | pages found and not fetched yet, the one being fetched now included. So `pagesFetched + pagesWaiting` is every page found so far, the "19" in "fetched 8 of 19": it grows as links turn up, can shrink when a waiting page turns out to be blocked or a repeat, and can go past `maxPages`, where the crawl stops |
+| `maxPages` | the page cap |
+| `elapsedMs` | how long it has been running, by the server's clock (a visitor's clock could be minutes off), `null` while it's waiting in line |
+
+ A `failed` investigation is still a `200`: the request worked, and the failure is what it found. The page will ask every second or so until the status changes.
 
 **Errors** are always `{ "error": "a sentence" }`, written to be shown to the visitor as they are:
 
@@ -584,6 +595,8 @@ curl http://127.0.0.1:3000/api/investigations/1
 "status": "running", "progress": { "queuePosition": null, "pagesFetched": 5, "pagesWaiting": 7, "maxPages": 25 }
 "status": "running", "progress": { "queuePosition": null, "pagesFetched": 9, "pagesWaiting": 7, "maxPages": 25 }
 ```
+
+(This run was before Milestone 7, when `pagesWaiting` ran one page behind and `progress` had no `elapsedMs`. Now [`crawl()`](#crawling) reports progress before each page, once the last page's links are queued, and `elapsedMs` is there too.)
 
 **4. Once it's done**, 12 seconds after it started, the same request returns the whole crawl, and `progress` is `null`:
 
@@ -696,7 +709,7 @@ curl http://127.0.0.1:3000/api/investigations
 | `GET /api/investigations/999` | `404` `No investigation with id 999` |
 | `DELETE /api/investigations/1` | `405`, `Allow: GET`, `DELETE isn't allowed on /api/investigations/1 (only GET)` |
 
-**7. The server's log** for all of that, ending with Ctrl+C (three of the `GET` lines while it ran left out, and the database path shortened):
+**7. The server's log** for all of that, ending with Ctrl+C (three of the `GET` lines while it ran left out, and the database path shortened). Since Milestone 7 the server doesn't log a `GET /api/investigations/1` answered `200` at all, since the page asks for one every second ([Running the server](#running-the-server)), so today the two `GET /api/investigations/1 200` lines wouldn't be there:
 
 ```
 2026-11-28T18:48:35.102Z  listening on http://127.0.0.1:3000 (database /tmp/walkthrough.db)
@@ -814,13 +827,12 @@ A setting that can't be used (`PORT=abc`), a database that can't be opened, or a
 
 **Starting up**, in this order: read the settings, open the database, start listening, then mark investigations the last server left `queued` or `running` as `interrupted` (their crawls died with it). The sweep comes after listening so that a server that can't start, most often because one is already running on that port with the same database, gives up before changing anything; going first, it would mark the running server's crawls interrupted. No request can arrive in between: Node only hands over a request between pieces of work, and listening starting and the sweep are one piece.
 
-**Log lines** go to stdout, one per request and per crawl starting or finishing, each starting with the time (`src/output/serverLog.js`). Errors go to stderr with their stack:
+**Log lines** go to stdout, one per request and per crawl starting or finishing, each starting with the time (`src/output/serverLog.js`). Errors go to stderr with their stack. One kind of request isn't logged (`shouldLog`): a `GET /api/investigations/7` answered `200`. The page asks for that once a second while a crawl runs, and a line for each would bury everything else; the crawl's `started` and `finished` lines still say what happened, and a `404` or `500` there is still logged.
 
 ```
 2026-11-19T17:19:36.332Z  listening on http://127.0.0.1:3000 (database /Users/.../data/claimtrace.db)
 2026-11-19T17:19:37.578Z  crawl 1 started: https://www.cnn.com/2026/10/09/weather/live-news/hurricane-isaias-gulf-storm
 2026-11-19T17:19:37.607Z  POST /api/investigations 202 32 ms
-2026-11-19T17:19:42.101Z  GET /api/investigations/1 200 1 ms
 2026-11-19T17:19:51.438Z  crawl 1 finished: done, 22 pages
 2026-11-19T17:19:53.030Z  stopping (SIGINT): no new requests or crawls
 2026-11-19T17:19:53.030Z  stopped
@@ -837,7 +849,7 @@ A crawl takes up to a minute and a half, far too long to keep a web request wait
 ```js
 const runner = createCrawlRunner({ db, onEvent })
 await runner.submit({ url, depth })  // { accepted: true, id, status, queuePosition } or { accepted: false, reason }
-runner.progressOf(id)                // { queuePosition, pagesFetched, pagesWaiting, maxPages }, or null
+runner.progressOf(id)                // { queuePosition, pagesFetched, pagesWaiting, maxPages, elapsedMs }, or null
 await runner.idle()                  // nothing running or waiting
 runner.stop()                        // for shutting down: empties the line, turns away new submits
 ```
@@ -968,8 +980,6 @@ examples/articles.txt      sample articles
   - One crawl runs at a time, so a visitor may wait behind others (at most 5 in line).
   - The line and the progress are kept in memory, so a restart ends every queued and running crawl (they're marked `interrupted`, not run again).
   - Stopping the server ends the running crawl too, and none of its pages are kept: `crawl()` can't be told to stop part way and hand back what it has. Letting it take a stop signal (an `AbortSignal`) would fix that.
-  - Every request is logged, so a page asking for progress every second adds a line a second while a crawl runs.
-  - `pagesWaiting` runs one page behind: `crawl()` counts the links waiting as each page is recorded, before that page's own links are added.
   - Saved investigations can't be deleted from the command line yet (the `sqlite3` tool can, and deleting an investigation removes its pages and links).
   - A `--json` file can't be loaded into the database. That was left out until it's needed, possibly for the demo investigations in Milestone 10.
   - `node:sqlite` is still marked experimental in Node 22, so Node prints a warning (hidden by the npm scripts), and its API could still change.

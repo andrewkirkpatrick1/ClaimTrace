@@ -207,6 +207,41 @@ test('onPage is called after every fetch with progress counts', async () => {
   assert.deepEqual(updates.map(update => update.repeat), [false, false, false, false, true]) // R is C again
 })
 
+test('onProgress is called before each page, with every page found so far, the last page\'s links included', async () => {
+  const { getHtml } = fakeGetHtml()
+  const updates = []
+  const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots, rateLimiter: noWaiting, onProgress: update => updates.push(update) })
+
+  // [fetched, waiting]: A's four links are waiting as soon as A is done, unlike
+  // onPage, which is called before they're added
+  assert.deepEqual(updates.map(({ fetched, waiting }) => [fetched, waiting]), [
+    [0, 1], // A, about to be fetched
+    [1, 4], // B, C, X, R
+    [2, 5], // C, X, R, then B's D and E (A is seen already)
+    [3, 5], // X, R, D, E, then C's F
+    [4, 4], // X 404s with no links
+    [5, 3], // R turns out to be C again, so nothing new
+    [6, 2], // D is at depth 2, its links aren't followed
+    [7, 1] //  F, the last one
+  ])
+  assert.ok(updates.every(update => update.maxPages === 25))
+  // By the last call, every page the crawl will fetch has been found
+  const last = updates.at(-1)
+  assert.equal(last.fetched + last.waiting, investigation.pagesFetched)
+})
+
+test('onProgress stops being called once the page cap is reached', async () => {
+  const { getHtml } = fakeGetHtml()
+  const updates = []
+  await crawl(URL.A, { maxPages: 3, getHtml, robots: allowAllRobots, rateLimiter: noWaiting, onProgress: update => updates.push(update) })
+
+  assert.deepEqual(updates, [
+    { fetched: 0, waiting: 1, maxPages: 3 },
+    { fetched: 1, waiting: 4, maxPages: 3 },
+    { fetched: 2, waiting: 5, maxPages: 3 }
+  ])
+})
+
 test('uses depth 2, a 25-page cap and a 90 s time limit by default', async () => {
   const { getHtml } = fakeGetHtml()
   const { investigation } = await crawl(URL.A, { getHtml, robots: allowAllRobots, rateLimiter: noWaiting })
