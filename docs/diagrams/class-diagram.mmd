@@ -267,6 +267,28 @@ classDiagram
             +ZOOM_LIMITS: 1 to 8
             +shouldZoom(event) Boolean
         }
+        class address["investigation/address.js"] {
+            <<module>>
+            +readAddress(search) view
+            +investigationAddress(id) String
+        }
+        class apiClient["investigation/apiClient.js"] {
+            <<module>>
+            +REQUEST_TIMEOUT_MS: 10 s
+            +startInvestigation(request, fetch) Answer
+            +getInvestigation(id, fetch) Answer
+        }
+        class polling["investigation/polling.js"] {
+            <<module>>
+            +POLL: every 1 s, retries 2-16 s
+            +nextPoll(state, answer) state, action
+        }
+        class messages["investigation/messages.js"] {
+            <<module>>
+            +progressText(investigation, progress) String
+            +doneText(investigation, summary) String
+            +failureText(investigation, pages) String
+        }
     }
 
     namespace output {
@@ -323,7 +345,10 @@ classDiagram
     app ..> layout : computeLayout
     app ..> draw : drawGraph, onSelect
     app ..> details : selectionDetails
-    app ..> api : GET the investigation (from Milestone 7)
+    app ..> messages : doneText
+    messages ..> graphModel : formatDate
+    messages ..> details : STATUS_TEXT
+    apiClient ..> api : POST and GET /api/investigations
     layout ..> graphModel : dateExtent
     draw ..> details : selectionScope
     draw ..> zoom : shouldZoom

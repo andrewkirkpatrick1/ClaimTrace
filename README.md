@@ -811,6 +811,41 @@ Titles, link text and sentences come from crawled pages, which could put HTML or
 
 `app.js` holds the one piece of state on the page, what's selected, and every change goes through one function that shows it in the graph and the details box. The tests cover the details rows, what a selection highlights, which addresses become links, and which mouse and touch events zoom.
 
+### Following an investigation
+
+Milestone 7 connects the page to real crawls. The parts that decide things are plain functions in `public/investigation/`, tested in Node like the graph's; `app.js` does the asking, the waiting and the drawing (from Milestone 7, step 3).
+
+| File | What it does |
+|---|---|
+| `address.js` | `readAddress(location.search)` says what to show: `/` the form, `/?investigation=7` that investigation, `/?demo` the made-up one, and anything else after `investigation=` a bad address. `investigationAddress(7)` is `/?investigation=7`, each investigation's own link. Ids follow the server's rule (`readInvestigationId`), written out again because the browser can't import from `src/`; a test checks they agree. |
+| `apiClient.js` | `startInvestigation({ url, depth })` and `getInvestigation(id)`. Every outcome becomes `{ ok: true, status, body }` or `{ ok: false, kind, status, message }`, the message being the server's own sentence when it sent one. Each request gives up after 10 s (`AbortSignal.timeout`): `fetch` on its own waits as long as the connection stays open. |
+| `polling.js` | `nextPoll(state, answer)`: after each answer, ask again in a second (queued or running), draw (done), say why (failed), or stop. |
+| `messages.js` | The sentences: the progress line, what a finished crawl found, why one failed. |
+
+**What a failed request means** decides what happens next (`kind`):
+
+| `kind` | When | The page |
+|---|---|---|
+| `refused` | the server said no to this request: `400`, `413`, `415`, `503` (too many waiting) | shows the sentence; asking again won't help |
+| `notFound` | `404`: no such investigation | says so and stops |
+| `serverError` | `500`, `502`..., or a success that isn't JSON | asks again after 2, 4, 8, then 16 s, then stops with a Try again button |
+| `unreachable` | no answer: offline, server down, or 10 s with nothing | the same |
+
+Waiting longer after each failure ("backing off") means a server that's restarting isn't asked every second by every open page. Four retries take about half a minute. Any good answer starts the count of failures again.
+
+**The progress line** comes from the API's `progress` ([API](#api)):
+
+```
+Waiting its turn: number 2 in line. One crawl runs at a time.
+Fetching the article… · 1 s
+Fetched 8 of 19 pages found so far · 14 s
+Fetched 9 of 25 pages, the most it fetches (31 found so far) · 20 s
+```
+
+"Found so far" because the total grows as links turn up. Past the 25-page cap the crawl won't fetch them all, so the line says the cap instead.
+
+**A finished crawl** gets the summary line the page already had (pages, links, the dates they cover), plus how many pages were found but not visited when the cap or the time limit cut it short, and a plain sentence when the article had no links to follow. **A failed one** says why: the server stopped part way (`interrupted`), the crawl broke on the server (`error`), or the article itself couldn't be used, with the crawler's own reason ("Response failed: 403 Forbidden").
+
 ### Running the server
 
 `npm run serve` starts the API and the page (`src/serve.js`), at http://127.0.0.1:3000 by default, and keeps it running until Ctrl+C. It's set up with environment variables rather than command-line options, since that's how hosting services pass settings to a program (`src/server/serverConfig.js`):
@@ -949,6 +984,10 @@ public/                    the graph page (plain files, no build step)
 ├── graph/draw.js         draws a layout as SVG, zoomable and clickable
 ├── graph/details.js      what the details box shows, and what a selection highlights
 ├── graph/zoom.js         which mouse and touch events zoom and pan
+├── investigation/address.js    what to show for the page's address, and each investigation's own address
+├── investigation/apiClient.js  the page's two API requests, every outcome as one plain object
+├── investigation/polling.js    after each answer: ask again, draw, say why it failed, or stop
+├── investigation/messages.js   the progress line, the summary of a finished crawl, why one failed
 └── demo/fake-investigation.json  made-up investigation in the API's shape, drawn until Milestone 7
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)

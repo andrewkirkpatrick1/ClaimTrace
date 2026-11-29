@@ -1,8 +1,9 @@
-import { toGraph, summarize, formatDate } from './graph/graphModel.js'
+import { toGraph, summarize } from './graph/graphModel.js'
 import { computeLayout } from './graph/layout.js'
 import { drawGraph } from './graph/draw.js'
 import { selectionDetails } from './graph/details.js'
 import { ZOOM_LIMITS } from './graph/zoom.js'
+import { doneText } from './investigation/messages.js'
 
 // The graph page's starting point: loads an investigation, lays it out, draws
 // it, and keeps track of what's selected. Until Milestone 7 the investigation
@@ -15,19 +16,6 @@ const INVESTIGATION_URL = '/demo/fake-investigation.json'
 const status = document.querySelector('#status')
 const graphElement = document.querySelector('#graph')
 const detailsElement = document.querySelector('#details')
-
-/*************************************************************
-describe(summary)
-Functionality: One line about the graph, for the status line:
-  "16 pages (10 reached) and 17 links. Dated from 2 May 2019 to
-  12 Oct 2026; 9 pages have no date."
-*************************************************************/
-function describe ({ pages, reached, links, dated, undated, oldest, newest }) {
-  const counts = `${pages} pages (${reached} reached) and ${links} links.`
-  if (dated === 0) return `${counts} None of the pages has a date.`
-  const range = `Dated from ${formatDate(oldest)} to ${formatDate(newest)}`
-  return undated === 0 ? `${counts} ${range}.` : `${counts} ${range}; ${undated} ${undated === 1 ? 'page has' : 'pages have'} no date.`
-}
 
 /*************************************************************
 showDetails(details)
@@ -75,16 +63,18 @@ async function main () {
     return
   }
 
-  let graph
+  let investigation, graph
   try {
     const response = await fetch(INVESTIGATION_URL)
     if (!response.ok) throw new Error(`the server answered ${response.status}`)
-    graph = toGraph(await response.json())
+    const answer = await response.json()
+    investigation = answer.investigation
+    graph = toGraph(answer)
   } catch (error) {
     status.textContent = `The investigation couldn't be loaded: ${error.message}`
     return
   }
-  status.textContent = describe(summarize(graph))
+  status.textContent = doneText(investigation, summarize(graph))
 
   // The one piece of state on the page: what's selected. Every change goes
   // through select(), which shows it in the graph and in the details box.
