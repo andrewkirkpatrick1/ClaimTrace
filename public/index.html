@@ -17,8 +17,32 @@
   <main>
     <h1>ClaimTrace</h1>
     <p>Follows the links an article cites to show where its claims come from.</p>
-    <p id="status">Loading…</p>
 
+    <!-- novalidate: the browser's own checks are off, so the message a visitor
+         sees is always the server's sentence (src/server/requestValidation.js).
+         type="url" still gives phones a keyboard with / and .com -->
+    <form id="start-form" class="start-form" novalidate>
+      <div class="url-field">
+        <label for="url">Article address</label>
+        <input id="url" name="url" type="url" autocomplete="off" spellcheck="false" placeholder="https://www.example.com/news/story">
+      </div>
+      <fieldset class="depth-field">
+        <legend>How far to follow its links</legend>
+        <label><input type="radio" name="depth" value="1"> 1 step: the pages it links to</label>
+        <label><input type="radio" name="depth" value="2" checked> 2 steps: and the pages those link to</label>
+      </fieldset>
+      <div class="form-actions">
+        <button type="submit" id="start-button">Trace it</button>
+        <a href="/?demo">or see an example with made-up data</a>
+      </div>
+      <!-- role="alert": a screen reader reads a message out as soon as it appears -->
+      <p id="form-message" class="form-message" role="alert"></p>
+    </form>
+
+    <p id="status"></p>
+
+    <!-- The graph and the details box, shown once there's an investigation to draw -->
+    <div id="result" hidden>
     <figure class="graph">
       <div class="graph-controls">
         <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
@@ -55,6 +79,7 @@
     <section id="details" class="details" aria-live="polite">
       <p class="details-empty">Click a page or an arrow in the graph to see its details here.</p>
     </section>
+    </div>
   </main>
 </body>
 </html>

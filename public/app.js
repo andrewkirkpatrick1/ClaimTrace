@@ -4,18 +4,124 @@ import { drawGraph } from './graph/draw.js'
 import { selectionDetails } from './graph/details.js'
 import { ZOOM_LIMITS } from './graph/zoom.js'
 import { doneText } from './investigation/messages.js'
+import { readAddress, investigationAddress } from './investigation/address.js'
+import { startInvestigation } from './investigation/apiClient.js'
 
-// The graph page's starting point: loads an investigation, lays it out, draws
-// it, and keeps track of what's selected. Until Milestone 7 the investigation
-// is the made-up one in public/demo/.
+// The graph page's starting point. It shows what the page's address asks for
+// (address.js): the form on its own, the made-up example, or one investigation.
+// The form starts an investigation and moves the page to that investigation's
+// own address. The decisions are in the pure modules in graph/ and
+// investigation/; this file does what only a browser can: the page's
+// elements, the address bar, and drawing.
 
-// Made-up data in exactly the shape GET /api/investigations/:id returns, loaded
-// the same way, so Milestone 7 only has to change this address
-const INVESTIGATION_URL = '/demo/fake-investigation.json'
+// The made-up investigation, in exactly the shape GET /api/investigations/:id returns
+const DEMO_DATA_URL = '/demo/fake-investigation.json'
 
 const status = document.querySelector('#status')
+const form = document.querySelector('#start-form')
+const urlInput = document.querySelector('#url')
+const startButton = document.querySelector('#start-button')
+const formMessage = document.querySelector('#form-message')
+const result = document.querySelector('#result')
 const graphElement = document.querySelector('#graph')
 const detailsElement = document.querySelector('#details')
+
+// What's on the page now. Only showView, showResult and select change these.
+let graph = null //     the drawn investigation's nodes and edges, or null
+let drawing = null //   what drawGraph returned: showSelection, zoomBy, resetZoom
+let selection = null // what's selected in the graph, or null
+let sending = false //  true while the form's request is on its way
+
+// Counts the views shown. Work that waits (loading the example) notes the number
+// when it starts and does nothing if it has changed by the time it's back: the
+// visitor has moved on (the Back button, say), and a late answer mustn't draw
+// over what they're looking at now.
+let viewNumber = 0
+
+/*************************************************************
+showView(address)
+Functionality: Shows what an address asks for (readAddress's answer):
+    form           the form, nothing else
+    demo           the made-up investigation, drawn
+    investigation  for now, only that it has started: following it
+                   and drawing it come in Milestone 7, step 4
+    badAddress     says the address doesn't name an investigation
+  The form stays on the page in every view, so another investigation
+  can be started from anywhere.
+*************************************************************/
+async function showView (address) {
+  const thisView = ++viewNumber
+  hideResult()
+
+  switch (address.view) {
+    case 'demo': {
+      status.textContent = 'Loading the example…'
+      const answer = await loadDemo()
+      if (thisView !== viewNumber) return
+      if (answer.error) {
+        status.textContent = `The example couldn't be loaded: ${answer.error}`
+        return
+      }
+      showResult(answer.body, 'A made-up example, not a real crawl. ')
+      return
+    }
+    case 'investigation':
+      status.textContent = `Investigation ${address.id} has started. Following it here comes in the next step.`
+      return
+    case 'badAddress':
+      status.textContent = `"${address.text}" isn't an investigation's number, so there's nothing to show here. Start a new one above.`
+      return
+    default:
+      status.textContent = ''
+  }
+}
+
+// The made-up investigation from public/demo/: { body } or { error }
+async function loadDemo () {
+  try {
+    const response = await fetch(DEMO_DATA_URL)
+    if (!response.ok) return { error: `the server answered ${response.status}` }
+    return { body: await response.json() }
+  } catch (error) {
+    return { error: error.message }
+  }
+}
+
+/*************************************************************
+showResult(answer, prefix)
+Functionality: Draws a finished investigation ({ investigation,
+  pages, links }, as the API returns it), with its summary in the
+  status line after prefix, and an empty details box.
+*************************************************************/
+function showResult (answer, prefix = '') {
+  if (typeof d3 === 'undefined') {
+    status.textContent = 'D3 didn\'t load, so the graph can\'t be drawn.'
+    return
+  }
+  graph = toGraph(answer)
+  selection = null
+  status.textContent = prefix + doneText(answer.investigation, summarize(graph))
+  // Shown before drawing, so the drawing goes into a box that's on the page
+  result.hidden = false
+  drawing = drawGraph(graphElement, computeLayout(graph, { d3 }), { d3, onSelect: select })
+  showDetails(null)
+}
+
+function hideResult () {
+  result.hidden = true
+  graph = null
+  drawing = null
+  selection = null
+}
+
+// Every change to the selection goes through here, which shows it in the graph
+// and in the details box
+function select (next) {
+  if (!drawing) return
+  selection = next
+  drawing.showSelection(selection)
+  showDetails(selectionDetails(graph, selection))
+}
 
 /*************************************************************
 showDetails(details)
@@ -57,42 +163,52 @@ function showDetails (details) {
   detailsElement.replaceChildren(heading, list)
 }
 
-async function main () {
-  if (typeof d3 === 'undefined') {
-    status.textContent = 'D3 didn\'t load, so the graph can\'t be drawn.'
+/*************************************************************
+submitForm(event)
+Functionality: Starts an investigation from the form. The url and
+  depth go to the server as they are: it checks them, and if it turns
+  the request down, its sentence is shown under the form. If it takes
+  it on, the page moves to the investigation's own address
+  (history.pushState: the address bar changes and Back returns here,
+  without loading the page again).
+*************************************************************/
+async function submitForm (event) {
+  // The browser would otherwise send the form itself and load a new page
+  event.preventDefault()
+  if (sending) return
+
+  setSending(true)
+  formMessage.textContent = ''
+  const answer = await startInvestigation({ url: urlInput.value, depth: Number(form.elements.depth.value) })
+  setSending(false)
+
+  if (!answer.ok) {
+    formMessage.textContent = answer.message
+    urlInput.focus()
     return
   }
-
-  let investigation, graph
-  try {
-    const response = await fetch(INVESTIGATION_URL)
-    if (!response.ok) throw new Error(`the server answered ${response.status}`)
-    const answer = await response.json()
-    investigation = answer.investigation
-    graph = toGraph(answer)
-  } catch (error) {
-    status.textContent = `The investigation couldn't be loaded: ${error.message}`
-    return
-  }
-  status.textContent = doneText(investigation, summarize(graph))
-
-  // The one piece of state on the page: what's selected. Every change goes
-  // through select(), which shows it in the graph and in the details box.
-  let selection = null
-  const select = next => {
-    selection = next
-    drawing.showSelection(selection)
-    showDetails(selectionDetails(graph, selection))
-  }
-
-  const drawing = drawGraph(graphElement, computeLayout(graph, { d3 }), { d3, onSelect: select })
-
-  document.querySelector('#zoom-in').addEventListener('click', () => drawing.zoomBy(ZOOM_LIMITS.step))
-  document.querySelector('#zoom-out').addEventListener('click', () => drawing.zoomBy(1 / ZOOM_LIMITS.step))
-  document.querySelector('#zoom-reset').addEventListener('click', () => drawing.resetZoom())
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && selection) select(null)
-  })
+  history.pushState(null, '', investigationAddress(answer.body.id))
+  showView({ view: 'investigation', id: answer.body.id })
 }
 
-main()
+// While the request is out the button can't be pressed again (Enter in the url
+// box doesn't send the form either while its button is disabled)
+function setSending (value) {
+  sending = value
+  startButton.disabled = value
+  startButton.textContent = value ? 'Starting…' : 'Trace it'
+  form.setAttribute('aria-busy', String(value))
+}
+
+// Set up once: these work on whatever is drawn at the time
+form.addEventListener('submit', submitForm)
+document.querySelector('#zoom-in').addEventListener('click', () => drawing?.zoomBy(ZOOM_LIMITS.step))
+document.querySelector('#zoom-out').addEventListener('click', () => drawing?.zoomBy(1 / ZOOM_LIMITS.step))
+document.querySelector('#zoom-reset').addEventListener('click', () => drawing?.resetZoom())
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && selection) select(null)
+})
+// Back and Forward change the address without loading the page: show what it says now
+window.addEventListener('popstate', () => showView(readAddress(location.search)))
+
+showView(readAddress(location.search))

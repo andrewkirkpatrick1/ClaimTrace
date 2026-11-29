@@ -765,7 +765,7 @@ flowchart LR
 
 ### The graph page's data
 
-Until Milestone 7 connects the page to real crawls, it draws a **made-up investigation**, `public/demo/fake-investigation.json`: a story about a bridge closing in an invented town, on reserved `.example` addresses, so no real page or quote is in the repo. It's exactly what `GET /api/investigations/:id` returns for a finished crawl, and the page loads it the same way, with `fetch()`, so connecting the real thing only changes the address.
+Besides real crawls, the page draws a **made-up investigation** at `/?demo` (until Milestone 10's demo investigations), `public/demo/fake-investigation.json`: a story about a bridge closing in an invented town, on reserved `.example` addresses, so no real page or quote is in the repo. It's exactly what `GET /api/investigations/:id` returns for a finished crawl, and the page loads it the same way, with `fetch()`, so connecting the real thing only changes the address.
 
 Its 16 pages are chosen so the graph has every case to show: each fetch status (a 403, a timeout, a social post and a pdf out of scope, a page blocked by robots.txt, an image, a topic page with no article), pages that loaded but have no date, dates from different sources, a page two others link to, a depth-1 page linking another, and an oldest page from 2019. `tests/public/fakeInvestigation.test.js` checks it could have come from a real crawl: the same fields as the models in `src/models/` (so a field added there fails the test until it's added here), pages in breadth-first order with the start page first, `pagesFetched` matching the pages, no title or date on pages that weren't downloaded, every link between two pages and its link text in its sentence.
 
@@ -813,7 +813,20 @@ Titles, link text and sentences come from crawled pages, which could put HTML or
 
 ### Following an investigation
 
-Milestone 7 connects the page to real crawls. The parts that decide things are plain functions in `public/investigation/`, tested in Node like the graph's; `app.js` does the asking, the waiting and the drawing (from Milestone 7, step 3).
+Milestone 7 connects the page to real crawls. The parts that decide things are plain functions in `public/investigation/`, tested in Node like the graph's; `app.js` does the asking, the waiting and the drawing.
+
+**The form** is at the top of every view, so another investigation can be started from anywhere: the article's address, and how far to follow its links (1 step, or 2, the default). The browser's own checks are off (`novalidate`), so the only message a visitor sees is the server's sentence ([Checking requests](#checking-requests)), shown under the form, with the cursor put back in the address box. `type="url"` still gives phones a keyboard with `/` and `.com`. While the request is out, the button says "Starting…" and can't be pressed again, and Enter doesn't send the form either. When the server takes it on (`202`), the page moves to the investigation's own address with `history.pushState`: the address bar changes, nothing is reloaded, and Back returns to where the visitor was.
+
+**What the page shows comes from its address**, read when it loads and again whenever Back or Forward changes it (`popstate`):
+
+| Address | Shows |
+|---|---|
+| `/` | the form |
+| `/?investigation=7` | investigation 7 (step 4 follows it and draws it) |
+| `/?demo` | the made-up investigation, labeled as made up |
+| `/?investigation=abc` | that it isn't an investigation's number |
+
+Work that waits, like loading the example, notes which view it was started for, and does nothing if the visitor has moved on by the time it's back, so a late answer never draws over what they're looking at now. The zoom buttons and Escape are set up once and act on whatever is drawn at the time.
 
 | File | What it does |
 |---|---|
@@ -988,7 +1001,7 @@ public/                    the graph page (plain files, no build step)
 ├── investigation/apiClient.js  the page's two API requests, every outcome as one plain object
 ├── investigation/polling.js    after each answer: ask again, draw, say why it failed, or stop
 ├── investigation/messages.js   the progress line, the summary of a finished crawl, why one failed
-└── demo/fake-investigation.json  made-up investigation in the API's shape, drawn until Milestone 7
+└── demo/fake-investigation.json  made-up investigation in the API's shape, drawn at /?demo
 tests/                     node:test tests, mirroring src/ (fixtures/ holds the test pages)
 docs/diagrams/             class, sequence and database diagrams (Mermaid source + SVG)
 examples/articles.txt      sample articles
