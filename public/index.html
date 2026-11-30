@@ -56,6 +56,12 @@
         <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
         <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
         <button type="button" id="zoom-reset">Reset</button>
+        <!-- Radios: arrow keys move between them, and a screen reader says which is chosen -->
+        <fieldset class="label-switch">
+          <legend>Label pages by</legend>
+          <label><input type="radio" name="label-mode" value="site" checked> Site</label>
+          <label><input type="radio" name="label-mode" value="title"> Title</label>
+        </fieldset>
         <span class="hint">Drag to move. Pinch, or Ctrl/⌘ + scroll, to zoom. Click a page or an arrow for its details (or Tab to a page and press Enter).</span>
       </div>
       <svg id="graph" role="group"></svg>

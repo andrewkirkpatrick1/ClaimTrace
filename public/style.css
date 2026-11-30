@@ -236,6 +236,24 @@ main {
   cursor: pointer;
 }
 
+/* "Label pages by: Site / Title", on the same line as the zoom buttons */
+.label-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin: 0 0.5rem;
+  padding: 0;
+  border: 0;
+  font-size: 0.875rem;
+}
+
+.label-switch legend {
+  float: left; /* a legend sits on the fieldset's border unless floated; floated, it's one more item on the line */
+  padding: 0;
+  color: var(--muted);
+}
+
 .graph-controls .hint {
   font-size: 0.8rem;
   color: var(--muted);

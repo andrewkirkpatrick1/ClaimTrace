@@ -1,4 +1,4 @@
-import { formatDate } from './graphModel.js'
+import { formatDate, pageLabel } from './graphModel.js'
 import { LANE_LABEL_ROOM, earliestRingRadius } from './layout.js'
 import { selectionScope } from './details.js'
 import { ZOOM_LIMITS, shouldZoom } from './zoom.js'
@@ -20,7 +20,7 @@ the item) and d3.zoom.
 const LABEL_MAX = 22 // characters of a page's label shown under it
 
 /*************************************************************
-drawGraph(svgElement, layout, { d3, onSelect })
+drawGraph(svgElement, layout, { d3, onSelect, labelMode })
 Functionality: Replaces whatever svgElement holds with the drawing.
   The drawing keeps its own coordinates (layout.width x layout.height,
   cropped from layout.top) and the viewBox scales them to the
@@ -34,17 +34,25 @@ Functionality: Replaces whatever svgElement holds with the drawing.
   drawGraph doesn't keep the selection itself: app.js does, and calls
   showSelection to show it.
 
-IN:  onSelect - (selection, how) => void
+IN:  onSelect  - (selection, how) => void
+     labelMode - what's written under each page: 'site' (the default)
+                 or 'title' (LABEL_MODES in graphModel.js)
 OUT: {
        showSelection(selection) - highlights it, dims the rest
+       setLabels(mode)          - writes the labels again for another
+                                  mode; nothing moves, since a label is
+                                  cut to the same length either way
        focusPage(id)            - gives that page keyboard focus
        zoomBy(factor)           - zooms around the middle (the buttons)
        resetZoom()              - back to the whole graph
      }
 *************************************************************/
-export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
+export function drawGraph (svgElement, layout, { d3, onSelect = () => {}, labelMode = 'site' }) {
   const svg = d3.select(svgElement)
   svg.selectAll('*').remove()
+  // The element is reused for every drawing: a selection in the last one mustn't
+  // leave this one faded (removing what's inside doesn't touch the element's own class)
+  svg.classed('has-selection', false)
   svg
     .attr('viewBox', `0 ${layout.top} ${layout.width} ${layout.height - layout.top}`)
     .attr('preserveAspectRatio', 'xMidYMid meet')
@@ -127,7 +135,7 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
     .attr('class', 'page-label')
     .attr('y', node => node.r + 13)
     .attr('text-anchor', 'middle')
-    .text(node => shorten(node.site, LABEL_MAX))
+    .text(node => labelText(node, labelMode))
 
   // Hovering a page shows this, as the browser's own tooltip
   pages.append('title').text(tooltip)
@@ -159,6 +167,9 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
         .attr('aria-pressed', node => String(isSelected(node)))
       links.classed('selected', edge => scope.links.has(edge.id))
       links.select('.link').attr('marker-end', edge => scope.links.has(edge.id) ? 'url(#arrowhead-selected)' : 'url(#arrowhead)')
+    },
+    setLabels (mode) {
+      pages.select('.page-label').text(node => labelText(node, mode))
     },
     focusPage (id) {
       pages.filter(node => node.id === id).node()?.focus()
@@ -235,6 +246,12 @@ function tooltip (node) {
   if (!node.reached) lines.push(`Couldn't be used: ${node.error}`)
   lines.push(node.url)
   return lines.join('\n')
+}
+
+// The label under a page, cut to LABEL_MAX characters. The layout leaves the
+// same room whichever is shown, so switching never moves a page
+function labelText (node, mode) {
+  return shorten(pageLabel(node, mode), LABEL_MAX)
 }
 
 // "The Exampleton Ledger" -> "The Exampleton Ledg…" when longer than max

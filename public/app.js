@@ -35,8 +35,10 @@ const detailsBody = document.querySelector('#details-body')
 
 // What's on the page now. Only showView, showResult and select change these.
 let graph = null //     the drawn investigation's nodes and edges, or null
-let drawing = null //   what drawGraph returned: showSelection, zoomBy, resetZoom
+let drawing = null //   what drawGraph returned: showSelection, setLabels, focusPage, zoomBy, resetZoom
 let selection = null // what's selected in the graph, or null
+let labelMode = 'site' // what's written under each page: 'site' or 'title' (the radios above the graph).
+//                       Kept while the page is open, so the next investigation drawn keeps it too
 let sending = false //  true while the form's request is on its way
 let pollTimer = null // the timer for the next question to the server, while following one
 let whenVisible = null // a question held back while the tab is hidden, asked when it's shown
@@ -215,7 +217,7 @@ function showResult (answer, prefix = '') {
   status.textContent = prefix + doneText(answer.investigation, summarize(graph))
   // Shown before drawing, so the drawing goes into a box that's on the page
   result.hidden = false
-  drawing = drawGraph(graphElement, computeLayout(graph, { d3 }), { d3, onSelect: select })
+  drawing = drawGraph(graphElement, computeLayout(graph, { d3 }), { d3, onSelect: select, labelMode })
   showDetails(null)
 }
 
@@ -421,6 +423,12 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && selection) select(null, 'keyboard')
 })
 detailsClose.addEventListener('click', () => select(null, 'panel'))
+// "Label pages by": a change event fires when a radio becomes the chosen one
+// (clicked, or reached with the arrow keys), never when it's chosen already
+document.querySelector('.label-switch').addEventListener('change', event => {
+  labelMode = event.target.value
+  drawing?.setLabels(labelMode)
+})
 // One listener for every button the panel draws, now and later (event
 // delegation): a click on a button, or on the text inside it, bubbles up to the
 // panel, and closest() finds the button it was in
