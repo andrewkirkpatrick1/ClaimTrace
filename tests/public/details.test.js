@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { toGraph } from '../../public/graph/graphModel.js'
-import { selectionDetails, selectionScope, safeHref, STATUS_TEXT } from '../../public/graph/details.js'
+import { selectionDetails, selectionScope, safeHref, waybackUrl, sentenceParts, earliestFoundText, STATUS_TEXT } from '../../public/graph/details.js'
 import { shouldZoom, ZOOM_LIMITS } from '../../public/graph/zoom.js'
 import { FETCH_STATUS } from '../../src/models/page.js'
 
@@ -19,10 +19,12 @@ const CITY_NEWS = 'https://citygov.example/news/old-mill-bridge-closure'
 const STATE_DOT = 'https://statedot.example/bridges/condition-ratings'
 const TOPIC = 'https://ledger.example/topics/infrastructure'
 const INSPECTION = 'https://citygov.example/reports/old-mill-bridge-inspection-2026'
+const RUST_2019 = 'https://riverwatch.example/2019/05/rust-under-old-mill-bridge'
+const RIVER_WATCH = 'https://riverwatch.example/2026/10/neighbors-warned-about-old-mill-bridge'
 
 const rowsOf = details => Object.fromEntries(details.rows.map(row => [row.label, row.value]))
 
-test('a selected page shows its title, site, date with its source, status, depth, links and address', () => {
+test('a selected page shows its title, site, date with its source, status, depth, links, address and archive', () => {
   const details = selectionDetails(graph, { type: 'page', id: START })
   assert.equal(details.heading, 'Old Mill Bridge closes after inspectors find corroded beams')
   assert.deepEqual(rowsOf(details), {
@@ -31,9 +33,11 @@ test('a selected page shows its title, site, date with its source, status, depth
     Status: 'Read, article found',
     Depth: 'The start article',
     Links: 'Links to 9 pages here; linked from 0 pages',
-    Address: START
+    Address: START,
+    Archive: 'Its history on the Wayback Machine (archive.org; not checked by ClaimTrace)'
   })
   assert.equal(details.rows.find(row => row.label === 'Address').href, START)
+  assert.equal(details.rows.find(row => row.label === 'Archive').href, `https://web.archive.org/web/*/${START}`)
 })
 
 test('a page that couldn\'t be used says so, with the crawler\'s reason, "No title found" and an unknown date', () => {
@@ -46,7 +50,9 @@ test('a page that couldn\'t be used says so, with the crawler\'s reason, "No tit
     Why: 'Response failed: 403 Forbidden',
     Depth: '1 link from the start article',
     Links: 'Links to 0 pages here; linked from 1 page',
-    Address: STATE_DOT
+    Address: STATE_DOT,
+    // The archive may have a page we couldn't fetch
+    Archive: 'Its history on the Wayback Machine (archive.org; not checked by ClaimTrace)'
   })
 })
 
@@ -61,15 +67,101 @@ test('every fetch status has words, and depth 2 reads "2 links from the start ar
   assert.equal(rowsOf(selectionDetails(graph, { type: 'page', id: deep.id })).Depth, '2 links from the start article')
 })
 
-test('a selected link shows the two pages it joins, its text and its sentence', () => {
+test('a selected link shows the two pages it joins, whether they share a site, its text and its sentence', () => {
   const details = selectionDetails(graph, { type: 'link', id: `${START} -> ${INSPECTION}` })
   assert.equal(details.heading, 'A link')
   assert.deepEqual(rowsOf(details), {
     From: 'Old Mill Bridge closes after inspectors find corroded beams',
     To: 'Old Mill Bridge: 2026 inspection summary',
+    Site: 'The pages are on different sites',
     'Link text': 'inspection summary',
     Sentence: 'According to the inspection summary, two support beams have lost a third of their steel to rust.'
   })
+  const row = label => details.rows.find(candidate => candidate.label === label)
+  // From and To name pages the visitor can go to; the sentence comes split around the link text
+  assert.deepEqual(row('From').select, { type: 'page', id: START })
+  assert.deepEqual(row('To').select, { type: 'page', id: INSPECTION })
+  assert.deepEqual(row('Sentence').parts, {
+    before: 'According to the ',
+    link: 'inspection summary',
+    after: ', two support beams have lost a third of their steel to rust.'
+  })
+  // Only From and To can be selected
+  assert.deepEqual(details.rows.filter(candidate => candidate.select).map(candidate => candidate.label), ['From', 'To'])
+})
+
+test('a link between two pages of one site says so', () => {
+  const internal = graph.edges.find(edge => edge.isInternal)
+  assert.equal(rowsOf(selectionDetails(graph, { type: 'link', id: internal.id })).Site, 'Both pages are on the same site')
+})
+
+test('a page lists the links it makes and the links to it, each with the page at the other end, in crawl order', () => {
+  const details = selectionDetails(graph, { type: 'page', id: CITY_NEWS })
+  const outEdges = graph.edges.filter(edge => edge.source === CITY_NEWS)
+  const inEdges = graph.edges.filter(edge => edge.target === CITY_NEWS)
+  assert.deepEqual(details.linksOut, outEdges.map(edge => ({
+    linkId: edge.id,
+    pageId: edge.target,
+    label: graph.nodes.find(node => node.id === edge.target).label,
+    linkText: edge.linkText
+  })))
+  assert.deepEqual(details.linksIn, inEdges.map(edge => ({
+    linkId: edge.id,
+    pageId: edge.source,
+    label: graph.nodes.find(node => node.id === edge.source).label,
+    linkText: edge.linkText
+  })))
+  assert.deepEqual(details.linksIn.map(link => link.pageId), [START, RIVER_WATCH])
+  assert.equal(details.linksOut.length, 2)
+  assert.equal(rowsOf(details).Links, 'Links to 2 pages here; linked from 2 pages')
+})
+
+test('the page with the oldest date says it is the earliest found, never the origin; other pages say nothing', () => {
+  const rows = rowsOf(selectionDetails(graph, { type: 'page', id: RUST_2019 }))
+  assert.equal(rows['Earliest found'], 'The oldest date among the 7 pages with a date, going by the date each page gives itself. ' +
+    'Not necessarily where the claim started: 9 pages have no date and could be older, and older pages may exist that none of these link to.')
+  assert.deepEqual(Object.keys(rows).slice(0, 4), ['Site', 'Published', 'Earliest found', 'Status'])
+  for (const id of [START, STATE_DOT, TOPIC]) {
+    assert.equal('Earliest found' in rowsOf(selectionDetails(graph, { type: 'page', id })), false, id)
+  }
+})
+
+test('the earliest-found text covers one dated page, a shared day, and no undated pages', () => {
+  assert.equal(earliestFoundText({ ids: new Set(['a']), dated: 1, undated: 1 }),
+    'The only page here with a date, going by the date each page gives itself. ' +
+    'Not necessarily where the claim started: 1 page has no date and could be older, and older pages may exist that none of these link to.')
+  assert.equal(earliestFoundText({ ids: new Set(['a', 'b']), dated: 5, undated: 0 }),
+    'The oldest date among the 5 pages with a date (2 pages share that day), going by the date each page gives itself. ' +
+    'Not necessarily where the claim started: older pages may exist that none of these link to.')
+})
+
+test('sentenceParts splits a sentence around the first place the link text appears, or gives null', () => {
+  assert.deepEqual(sentenceParts('The report says the report is late.', 'report'), { before: 'The ', link: 'report', after: ' says the report is late.' })
+  assert.deepEqual(sentenceParts('Summary.', 'Summary.'), { before: '', link: 'Summary.', after: '' })
+  // Exact, as the crawler matched it: another case is a different text
+  assert.equal(sentenceParts('The Report is late.', 'report'), null)
+  for (const [sentence, linkText] of [['No link here.', 'report'], ['', 'report'], [null, 'report'], ['Some text.', ''], ['Some text.', null]]) {
+    assert.equal(sentenceParts(sentence, linkText), null, `${sentence} / ${linkText}`)
+  }
+})
+
+test('a link whose text isn\'t in its sentence shows the sentence unmarked', () => {
+  const odd = toGraph({
+    pages: [
+      { url: START, depth: 0, fetchStatus: 'ok', title: 'A', siteName: null, date: null, dateSource: null, error: null },
+      { url: INSPECTION, depth: 1, fetchStatus: 'ok', title: 'B', siteName: null, date: null, dateSource: null, error: null }
+    ],
+    links: [{ source: START, target: INSPECTION, linkText: 'the summary', contextSentence: 'A whole paragraph without it.', isInternal: false }]
+  })
+  const sentence = selectionDetails(odd, { type: 'link', id: `${START} -> ${INSPECTION}` }).rows.find(row => row.label === 'Sentence')
+  assert.equal(sentence.value, 'A whole paragraph without it.')
+  assert.equal(sentence.parts, null)
+})
+
+test('waybackUrl links to the page\'s history on the Wayback Machine, without its #fragment; only http and https', () => {
+  assert.equal(waybackUrl('https://ledger.example/a?b=1&c=2'), 'https://web.archive.org/web/*/https://ledger.example/a?b=1&c=2')
+  assert.equal(waybackUrl('http://ledger.example/a#comments'), 'https://web.archive.org/web/*/http://ledger.example/a')
+  for (const url of ['javascript:alert(1)', 'data:text/html,hi', 'not a url', '']) assert.equal(waybackUrl(url), null, url)
 })
 
 test('nothing selected, or a selection that isn\'t in the graph, has no details', () => {
@@ -82,9 +174,12 @@ test('nothing selected, or a selection that isn\'t in the graph, has no details'
 
 test('a page whose address isn\'t http or https shows it as text, never as a link', () => {
   const unsafe = toGraph({ pages: [{ url: 'javascript:alert(1)', depth: 0, fetchStatus: 'failed', title: null, siteName: null, date: null, dateSource: null, error: 'Invalid url' }], links: [] })
-  const address = selectionDetails(unsafe, { type: 'page', id: 'javascript:alert(1)' }).rows.find(row => row.label === 'Address')
+  const details = selectionDetails(unsafe, { type: 'page', id: 'javascript:alert(1)' })
+  const address = details.rows.find(row => row.label === 'Address')
   assert.equal(address.value, 'javascript:alert(1)')
   assert.equal(address.href, null)
+  // And no archive row: there's no web address to look up
+  assert.equal(details.rows.some(row => row.label === 'Archive'), false)
 })
 
 test('safeHref only links http and https addresses', () => {

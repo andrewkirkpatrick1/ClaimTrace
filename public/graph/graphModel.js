@@ -185,3 +185,62 @@ export function summarize ({ nodes, edges }) {
     newest: dated.length ? new Date(Math.max(...times)) : null
   }
 }
+
+/*************************************************************
+earliestFound(nodes)
+Functionality: The page (or pages) with the oldest date: what the
+  graph marks "earliest found". Only that: the oldest date among the
+  pages this trail reached, by the date each page gives itself. It's
+  never called the origin, since an older page may exist that none of
+  these link to, and pages with no date could be older too.
+
+  Compared by UTC day, not to the second: dates are shown as days,
+  and many pages only give a day (stored as midnight), so the time of
+  day says more about the page's metadata than about which came first.
+  Every page on the earliest day is marked: picking one would be
+  arbitrary, and nobody looking at two "2 May 2019" pages could see
+  why one won.
+
+  Only pages with a date take part, the same pages the date axis
+  places. Pages that couldn't be used have no date (the crawler had
+  nothing to read one from), so in practice they never take part.
+
+OUT: null when no page has a date, otherwise
+     { ids      - Set of the earliest pages' ids
+       date     - the oldest date (a Date)
+       dated    - how many pages have a date
+       undated  - how many don't (any of them could be older) }
+*************************************************************/
+export function earliestFound (nodes) {
+  const dated = nodes.filter(node => node.date)
+  if (dated.length === 0) return null
+
+  const oldest = Math.min(...dated.map(node => node.date.getTime()))
+  const firstDay = utcDay(oldest)
+  return {
+    ids: new Set(dated.filter(node => utcDay(node.date.getTime()) === firstDay).map(node => node.id)),
+    date: new Date(oldest),
+    dated: dated.length,
+    undated: nodes.length - dated.length
+  }
+}
+
+// The day a time falls on, in UTC, as a number of days since 1970
+function utcDay (time) {
+  return Math.floor(time / DAY_MS)
+}
+
+/*************************************************************
+LABEL_MODES / pageLabel(node, mode)
+Functionality: What's written under a page in the graph: its site's
+  name ('site', the default), or its title, or its address when it
+  has no title ('title'). Sites say where the trail goes at a glance;
+  titles tell apart pages from the same site (a real crawl had seven
+  pages all labeled "Energy.gov"). The visitor switches between them.
+  Any other mode reads as 'site'.
+*************************************************************/
+export const LABEL_MODES = Object.freeze(['site', 'title'])
+
+export function pageLabel (node, mode) {
+  return mode === 'title' ? node.label : node.site
+}

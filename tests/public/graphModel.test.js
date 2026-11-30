@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { toGraph, parseDate, formatDate, hostName, shortUrl, dateExtent, summarize, REACHED_STATUSES } from '../../public/graph/graphModel.js'
+import { toGraph, parseDate, formatDate, hostName, shortUrl, dateExtent, summarize, earliestFound, pageLabel, LABEL_MODES, REACHED_STATUSES } from '../../public/graph/graphModel.js'
 import { createPage, FETCH_STATUS, wasFetched } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
 
@@ -160,4 +160,49 @@ test('formatDate writes a date as people read it, on its UTC day whatever the lo
   assert.equal(formatDate(new Date('2019-05-02T12:00:00.000Z')), '2 May 2019')
   assert.equal(formatDate(new Date('2026-10-12T23:30:00.000Z')), '12 Oct 2026')
   assert.equal(formatDate(new Date('2026-10-12T00:10:00.000Z')), '12 Oct 2026')
+})
+
+// Pages with these dates (null = no date), START first
+const datedGraph = dates => toGraph({
+  pages: dates.map((date, index) => page(index === 0 ? START : `https://a.example/${index}`, FETCH_STATUS.OK, { date }, index === 0 ? 0 : 1)),
+  links: []
+})
+
+test('earliestFound is the page with the oldest date, with how many pages have a date and how many don\'t', () => {
+  const graph = datedGraph(['2026-10-12T14:30:00.000Z', '2019-05-02T12:00:00.000Z', null, '2024-03-14T00:00:00.000Z', null])
+  assert.deepEqual(earliestFound(graph.nodes), {
+    ids: new Set(['https://a.example/1']),
+    date: new Date('2019-05-02T12:00:00.000Z'),
+    dated: 3,
+    undated: 2
+  })
+})
+
+test('pages on the earliest UTC day are all earliest found, whatever their time; the next day isn\'t', () => {
+  // 00:00 (a page giving only its day) and 18:20 on 2 May; 3 May at 00:00 is a day later
+  const graph = datedGraph(['2019-05-02T18:20:00.000Z', '2019-05-03T00:00:00.000Z', '2019-05-02T00:00:00.000Z', '2019-05-02T23:59:59.999Z'])
+  const earliest = earliestFound(graph.nodes)
+  assert.deepEqual(earliest.ids, new Set([START, 'https://a.example/2', 'https://a.example/3']))
+  // The date is the oldest of them, to the second
+  assert.deepEqual(earliest.date, new Date('2019-05-02T00:00:00.000Z'))
+})
+
+test('the start page can be earliest found; with no dated page there is none', () => {
+  assert.deepEqual(earliestFound(datedGraph(['2019-05-02T12:00:00.000Z', '2026-10-12T14:30:00.000Z']).nodes).ids, new Set([START]))
+  assert.equal(earliestFound(datedGraph([null, null]).nodes), null)
+  assert.equal(earliestFound([]), null)
+})
+
+test('pages are labeled by site, or by title (or address without one) when the visitor switches', () => {
+  const { nodes } = toGraph({
+    pages: [
+      page(START, FETCH_STATUS.OK, { title: 'Bridge closes', siteName: 'The Ledger' }, 0),
+      page('https://www.statedot.example/bridges/ratings/', FETCH_STATUS.FAILED)
+    ],
+    links: []
+  })
+  assert.deepEqual(LABEL_MODES, ['site', 'title'])
+  assert.deepEqual(nodes.map(node => pageLabel(node, 'site')), ['The Ledger', 'statedot.example'])
+  assert.deepEqual(nodes.map(node => pageLabel(node, 'title')), ['Bridge closes', 'statedot.example/bridges/ratings'])
+  assert.equal(pageLabel(nodes[0], 'anything else'), 'The Ledger')
 })
