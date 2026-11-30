@@ -13,6 +13,7 @@
   --lane: #f3f4f6; /*          the "date unknown" row */
   --selected: #b45309; /*      a selected link */
   --mark: #fde68a; /*          the link's own words in its sentence */
+  --earliest: #15803d; /*      the earliest-found ring and tag */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -29,6 +30,7 @@
     --lane: #161b22;
     --selected: #f59e0b;
     --mark: #5b4510;
+    --earliest: #4ade80;
   }
 }
 
@@ -438,6 +440,21 @@ main {
   fill: none;
   stroke: var(--start);
   stroke-width: 3;
+}
+
+.earliest-ring {
+  fill: none;
+  stroke: var(--earliest);
+  stroke-width: 2;
+}
+
+.earliest-tag {
+  font-size: 10px;
+  font-weight: 600;
+  fill: var(--earliest);
+  paint-order: stroke;
+  stroke: var(--background);
+  stroke-width: 3px;
 }
 
 .page-label {

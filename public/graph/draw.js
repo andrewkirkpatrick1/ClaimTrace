@@ -1,12 +1,13 @@
 import { formatDate } from './graphModel.js'
-import { LANE_LABEL_ROOM } from './layout.js'
+import { LANE_LABEL_ROOM, earliestRingRadius } from './layout.js'
 import { selectionScope } from './details.js'
 import { ZOOM_LIMITS, shouldZoom } from './zoom.js'
 
 /*************************************************************
 Drawing
 Draws a layout (from layout.js) as SVG: the date axis, the "date
-unknown" row, an arrow per link and a circle per page, and makes it
+unknown" row, an arrow per link and a circle per page (the earliest
+found with a ring and an "earliest found" tag), and makes it
 zoomable and clickable. Every position comes from the layout; this
 file decides how things look and what clicking does, and the colours
 are in style.css.
@@ -82,13 +83,13 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
     .selectAll('g')
     .data(layout.nodes)
     .join('g')
-    .attr('class', node => ['page', node.reached ? 'reached' : 'unreached', node.isStart ? 'start' : ''].join(' ').trim())
+    .attr('class', node => ['page', node.reached ? 'reached' : 'unreached', node.isStart ? 'start' : '', node.earliest ? 'earliest' : ''].join(' ').trim())
     .attr('transform', node => `translate(${node.x},${node.y})`)
     // Reachable with Tab and announced as a button, so it works without a mouse
     .attr('tabindex', 0)
     .attr('role', 'button')
     .attr('aria-pressed', 'false')
-    .attr('aria-label', node => `${node.label}, ${node.date ? formatDate(node.date) : 'date unknown'}`)
+    .attr('aria-label', node => `${node.label}, ${node.date ? formatDate(node.date) : 'date unknown'}${node.earliest ? ', earliest found' : ''}`)
     .on('click', (event, node) => {
       event.stopPropagation()
       onSelect({ type: 'page', id: node.id }, 'pointer')
@@ -108,6 +109,19 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
   pages.append('circle')
     .attr('class', 'dot')
     .attr('r', node => node.r)
+
+  // The earliest found (several on a tie): a ring, and the words above it, so
+  // the meaning never rests on a colour alone. Never "origin": the tooltip and
+  // the panel say what it does and doesn't mean
+  const earliest = pages.filter(node => node.earliest)
+  earliest.append('circle')
+    .attr('class', 'earliest-ring')
+    .attr('r', earliestRingRadius)
+  earliest.append('text')
+    .attr('class', 'earliest-tag')
+    .attr('y', node => -(earliestRingRadius(node) + 5))
+    .attr('text-anchor', 'middle')
+    .text('earliest found')
 
   pages.append('text')
     .attr('class', 'page-label')
@@ -217,6 +231,7 @@ function tooltip (node) {
     node.site,
     node.date ? `${formatDate(node.date)} (from ${node.dateSource})` : 'Date unknown'
   ]
+  if (node.earliest) lines.push('Earliest found: the oldest date among the pages found, not necessarily where the claim started')
   if (!node.reached) lines.push(`Couldn't be used: ${node.error}`)
   lines.push(node.url)
   return lines.join('\n')

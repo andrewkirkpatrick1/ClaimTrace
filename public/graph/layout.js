@@ -1,4 +1,4 @@
-import { dateExtent } from './graphModel.js'
+import { dateExtent, earliestFound } from './graphModel.js'
 
 /*************************************************************
 Layout
@@ -24,6 +24,9 @@ The rules:
     stays short.
   - Up and down mean nothing either: d3-force spreads the pages so
     they don't overlap, and keeps linked pages near each other.
+  - The earliest-found page (or pages, on a tie: earliestFound) gets
+    a ring and an "earliest found" tag above it, so it keeps more
+    room around it, and never sits so high that the tag is cut off.
 *************************************************************/
 
 export const DAY_MS = 24 * 60 * 60 * 1000
@@ -50,6 +53,22 @@ export const LABEL_ROOM = 16
 export const UNDATED_ROOM = 56
 // The top of the "date unknown" row holds its label ("No date found..."); pages stay below it
 export const LANE_LABEL_ROOM = 28
+// Above an earliest-found page: its ring, then the "earliest found" tag (10px text).
+// Room enough for the start page too, whose ring goes outside its start ring
+export const TAG_ROOM = 26
+// Half the tag's width: "earliest found" is about 75 wide at 10px
+export const TAG_HALF_WIDTH = 40
+
+/*************************************************************
+earliestRingRadius(node)
+Functionality: The radius of the ring marking an earliest-found
+  page: just outside its circle, or outside the start ring (5 out
+  from the circle) when the start page is itself the earliest. The
+  tag sits 5 above it. Here so draw.js and the tests agree on it.
+*************************************************************/
+export function earliestRingRadius (node) {
+  return node.r + (node.isStart ? 9 : 4)
+}
 
 // Where the axis may put ticks, in days before the newest page.
 // Each is labeled with the calendar date it stands for, not the offset.
@@ -136,7 +155,9 @@ OUT: {
                               pages near the middle, so the empty space
                               above the highest page is cropped. The
                               viewBox is 0, top, width, height - top
-       nodes                - copies of the nodes, plus x, y and r
+       nodes                - copies of the nodes, plus x, y, r, and
+                              earliest: true for the earliest found
+                              (earliestFound), false for the rest
        edges                - copies of the edges, plus x1, y1, x2, y2:
                               the arrow's ends, at the circles' edges
        axis                 - { y, left, right, ticks } or null when no
@@ -162,7 +183,8 @@ export function computeLayout ({ nodes, edges }, { d3 }) {
 
   // Copies, so the graph passed in is left as it was. d3-force writes x, y,
   // vx, vy and index onto the objects it's given.
-  const placed = nodes.map(node => ({ ...node, r: node.isStart ? START_RADIUS : NODE_RADIUS }))
+  const earliestIds = earliestFound(nodes)?.ids ?? new Set()
+  const placed = nodes.map(node => ({ ...node, r: node.isStart ? START_RADIUS : NODE_RADIUS, earliest: earliestIds.has(node.id) }))
   const byId = new Map(placed.map(node => [node.id, node]))
   const datedMiddle = (SIZE.datedTop + SIZE.datedBottom) / 2
 
@@ -180,23 +202,24 @@ export function computeLayout ({ nodes, edges }, { d3 }) {
   const simulation = d3.forceSimulation(placed)
     .force('link', d3.forceLink(edges.map(edge => ({ source: edge.source, target: edge.target }))).id(node => node.id).distance(80).strength(0.05))
     .force('charge', d3.forceManyBody().strength(-40))
-    .force('collide', d3.forceCollide(node => node.r + (node.date ? LABEL_ROOM : UNDATED_ROOM)))
+    .force('collide', d3.forceCollide(node => node.r + (node.date ? LABEL_ROOM : UNDATED_ROOM) + (node.earliest ? TAG_ROOM : 0)))
     .force('y', d3.forceY(node => node.date ? datedMiddle : lane.y).strength(0.06))
     .stop()
 
   for (let step = 0; step < TICKS; step++) {
     simulation.tick()
-    for (const node of placed) keepInside(node, node.date ? [SIZE.datedTop, SIZE.datedBottom] : [lane.top + LANE_LABEL_ROOM + node.r, lane.bottom - node.r - LABEL_ROOM], [left, right])
+    for (const node of placed) keepInside(node, verticalRoom(node, lane), [left, right])
   }
 
   const finalNodes = placed.map(({ vx, vy, index, fx, ...node }) => node)
   const finalById = new Map(finalNodes.map(node => [node.id, node]))
   const finalEdges = edges.map(edge => ({ ...edge, ...arrowEnds(finalById.get(edge.source), finalById.get(edge.target)) }))
 
-  // topMargin also covers the start page's ring (5 more than its circle). The
-  // "date unknown" row is kept whole: a single page sits in its middle, and
-  // cropping just above that page would cut off the row's label
-  const highest = Math.min(...finalNodes.map(node => node.y - node.r - SIZE.topMargin), lane ? lane.top - 10 : Infinity)
+  // topMargin also covers the start page's ring (5 more than its circle), and an
+  // earliest-found page's tag is above that. The "date unknown" row is kept
+  // whole: a single page sits in its middle, and cropping just above that page
+  // would cut off the row's label
+  const highest = Math.min(...finalNodes.map(node => node.y - node.r - (node.earliest ? TAG_ROOM : 0) - SIZE.topMargin), lane ? lane.top - 10 : Infinity)
   const top = Math.max(0, highest)
 
   return { width: SIZE.width, height, top, nodes: finalNodes, edges: finalEdges, axis, lane }
@@ -211,6 +234,14 @@ function towardLinkers (node, edges, byId, fallback) {
     .filter(source => source.fx !== undefined)
   if (linkers.length === 0) return fallback
   return linkers.reduce((sum, source) => sum + source.fx, 0) / linkers.length
+}
+
+// How high and how low a page may go: dated pages above the axis (an earliest-found
+// one low enough that its tag stays in the drawing), undated ones in their row
+// (below its label, with room for their own label at the bottom)
+function verticalRoom (node, lane) {
+  if (node.date) return [SIZE.datedTop + (node.earliest ? TAG_ROOM : 0), SIZE.datedBottom]
+  return [lane.top + LANE_LABEL_ROOM + node.r, lane.bottom - node.r - LABEL_ROOM]
 }
 
 // Holds a page inside its area: dated pages above the axis, undated ones in their row

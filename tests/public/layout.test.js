@@ -7,7 +7,8 @@ import * as d3 from 'd3'
 import { toGraph, dateExtent } from '../../public/graph/graphModel.js'
 import {
   computeLayout, dateScale, axisTicks, tickLabel, arrowEnds,
-  SIZE, DAY_MS, MIN_TICK_GAP, NODE_RADIUS, START_RADIUS, LANE_LABEL_ROOM
+  SIZE, DAY_MS, MIN_TICK_GAP, NODE_RADIUS, START_RADIUS, LANE_LABEL_ROOM,
+  TAG_ROOM, TAG_HALF_WIDTH, earliestRingRadius
 } from '../../public/graph/layout.js'
 import { createPage, FETCH_STATUS } from '../../src/models/page.js'
 import { createLink } from '../../src/models/link.js'
@@ -119,13 +120,13 @@ test('no two pages overlap', () => {
   }
 })
 
-test('the start page is bigger; every page keeps its fields and gains only x, y and r', () => {
+test('the start page is bigger; every page keeps its fields and gains only x, y, r and earliest', () => {
   const graph = fakeGraph()
   const layout = computeLayout(graph, { d3 })
   assert.equal(layout.nodes.find(node => node.isStart).r, START_RADIUS)
   assert.ok(layout.nodes.filter(node => !node.isStart).every(node => node.r === NODE_RADIUS))
   for (const [index, node] of layout.nodes.entries()) {
-    assert.deepEqual(Object.keys(node).sort(), [...Object.keys(graph.nodes[index]), 'x', 'y', 'r'].sort(), node.id)
+    assert.deepEqual(Object.keys(node).sort(), [...Object.keys(graph.nodes[index]), 'x', 'y', 'r', 'earliest'].sort(), node.id)
   }
 })
 
@@ -219,4 +220,62 @@ test('arrowEnds stops each end at the circle\'s edge, or gives a point when the 
   assert.deepEqual(arrowEnds({ x: 0, y: 0, r: 8 }, { x: 100, y: 0, r: 12 }), { x1: 8, y1: 0, x2: 88, y2: 0 })
   assert.deepEqual(arrowEnds({ x: 0, y: 0, r: 5 }, { x: 0, y: -50, r: 5 }), { x1: 0, y1: -5, x2: 0, y2: -45 })
   assert.deepEqual(arrowEnds({ x: 0, y: 0, r: 8 }, { x: 10, y: 0, r: 8 }), { x1: 5, y1: 0, x2: 5, y2: 0 })
+})
+
+// The box the "earliest found" tag and ring take above a page
+const tagBox = node => ({ left: node.x - TAG_HALF_WIDTH, right: node.x + TAG_HALF_WIDTH, top: node.y - node.r - TAG_ROOM, bottom: node.y - node.r })
+// Whether a circle and a box overlap: the box's nearest point to the center is inside the circle
+const circleMeetsBox = (node, box) => {
+  const nearestX = Math.min(box.right, Math.max(box.left, node.x))
+  const nearestY = Math.min(box.bottom, Math.max(box.top, node.y))
+  return Math.hypot(node.x - nearestX, node.y - nearestY) < node.r
+}
+
+test('only the page with the oldest date is earliest found, and its tag is clear of every other page and inside the drawing', () => {
+  const layout = computeLayout(fakeGraph(), { d3 })
+  const earliest = layout.nodes.filter(node => node.earliest)
+  assert.deepEqual(earliest.map(node => node.id), ['https://riverwatch.example/2019/05/rust-under-old-mill-bridge'])
+  const box = tagBox(earliest[0])
+  for (const node of layout.nodes.filter(other => !other.earliest)) assert.equal(circleMeetsBox(node, box), false, node.id)
+  assert.ok(box.top >= layout.top + 10, 'the crop keeps the tag, with some space above it')
+  assert.ok(box.left >= 0 && box.right <= layout.width)
+})
+
+test('every tied earliest page gets a tag, clear of the other pages near it', () => {
+  // Two pages on the oldest day, among 5 more from the day after, all linked from the start.
+  // (Not many more: a column of 16 pages a day apart doesn't fit in the dated area at all,
+  // so pages pile up at its edges and overlap each other, tags or not: README's limits)
+  const crowd = Array.from({ length: 5 }, (_, index) => `p${index}`)
+  const others = [page('tie1', '2026-10-01T00:00:00Z'), page('tie2', '2026-10-01T15:00:00Z'), ...crowd.map(name => page(name, '2026-10-02T00:00:00Z'))]
+  const links = ['tie1', 'tie2', ...crowd].map(name => link('start', name))
+  const layout = computeLayout(graphOf([page('start', '2026-10-12T00:00:00Z', 0), ...others], links), { d3 })
+  const earliest = layout.nodes.filter(node => node.earliest)
+  assert.deepEqual(earliest.map(node => node.id).sort(), ['https://tie1.example/', 'https://tie2.example/'])
+  for (const marked of earliest) {
+    const box = tagBox(marked)
+    for (const node of layout.nodes.filter(other => other !== marked)) assert.equal(circleMeetsBox(node, box), false, `${node.id} on ${marked.id}'s tag`)
+    assert.ok(box.top >= layout.top, marked.id)
+  }
+})
+
+test('an earliest-found page never sits so high its tag leaves the drawing; with no dates nothing is earliest', () => {
+  // Many pages on the oldest day push some of them to the top of the dated area
+  const sameDay = Array.from({ length: 20 }, (_, index) => page(`p${index}`, '2026-10-01T00:00:00Z'))
+  const layout = computeLayout(graphOf([page('start', '2026-10-12T00:00:00Z', 0), ...sameDay], sameDay.map((_, index) => link('start', `p${index}`))), { d3 })
+  assert.equal(layout.nodes.filter(node => node.earliest).length, 20)
+  for (const node of layout.nodes.filter(other => other.earliest)) {
+    assert.ok(node.y - node.r - TAG_ROOM >= Math.max(0, layout.top), node.id)
+  }
+
+  const undated = computeLayout(graphOf([page('start', null, 0), page('other')], [link('start', 'other')]), { d3 })
+  assert.ok(undated.nodes.every(node => node.earliest === false))
+})
+
+test('the earliest-found ring is just outside the circle, or outside the start ring when the start page is earliest', () => {
+  assert.equal(earliestRingRadius({ r: NODE_RADIUS, isStart: false }), NODE_RADIUS + 4)
+  assert.equal(earliestRingRadius({ r: START_RADIUS, isStart: true }), START_RADIUS + 9)
+  // The start ring is 5 outside the circle, 3 wide: the earliest ring clears it
+  assert.ok(earliestRingRadius({ r: START_RADIUS, isStart: true }) - 1 > START_RADIUS + 5 + 1.5)
+  // And the tag (5 above the ring, about 9 tall) fits in TAG_ROOM for the start page too
+  assert.ok(earliestRingRadius({ r: START_RADIUS, isStart: true }) - START_RADIUS + 5 + 9 <= TAG_ROOM)
 })

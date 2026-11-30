@@ -67,8 +67,8 @@ export function formatElapsed (ms) {
 doneText(investigation, summary)
 Functionality: What a finished investigation found, in a line or
   two, from summarize() in graphModel.js:
-    "16 pages (10 reached) and 17 links. Dated from 2 May 2019 to
-    12 Oct 2026; 9 pages have no date."
+    "16 pages (10 reached) and 17 links. Dated from 2 May 2019
+    (marked "earliest found") to 12 Oct 2026; 9 pages have no date."
   plus, when the page cap or the time limit cut the crawl short, how
   many pages were found but never visited (the overview's rule: say
   what went unfollowed). A crawl that found nothing but the article
@@ -84,11 +84,15 @@ export function doneText (investigation, summary) {
   return stopped ? `${found} ${stopped}` : found
 }
 
-// "16 pages (10 reached) and 17 links. Dated from ... to ...; 9 pages have no date."
+// "16 pages (10 reached) and 17 links. Dated from ... (marked "earliest found") to ...;
+// 9 pages have no date." The oldest date is the page (or pages) the graph marks
 function describe ({ pages, reached, links, dated, undated, oldest, newest }) {
   const counts = `${pages} pages (${reached} reached) and ${count(links, 'link')}.`
   if (dated === 0) return `${counts} None of the pages has a date.`
-  const range = `Dated from ${formatDate(oldest)} to ${formatDate(newest)}`
+  // One day only (a single dated page, or all on the same day): no "from ... to" the same date
+  const range = formatDate(oldest) === formatDate(newest)
+    ? `Dated ${formatDate(oldest)} (marked “earliest found”)`
+    : `Dated from ${formatDate(oldest)} (marked “earliest found”) to ${formatDate(newest)}`
   return undated === 0 ? `${counts} ${range}.` : `${counts} ${range}; ${undated} ${undated === 1 ? 'page has' : 'pages have'} no date.`
 }
 

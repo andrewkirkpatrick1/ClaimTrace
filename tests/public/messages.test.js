@@ -49,16 +49,19 @@ test('the running time is in whole seconds, then minutes and seconds', () => {
 
 test('once done: pages, links and the dates they cover', () => {
   assert.equal(doneText(fake.investigation, summarize(toGraph(fake))),
-    '16 pages (10 reached) and 17 links. Dated from 2 May 2019 to 12 Oct 2026; 9 pages have no date.')
+    '16 pages (10 reached) and 17 links. Dated from 2 May 2019 (marked “earliest found”) to 12 Oct 2026; 9 pages have no date.')
 
   const summary = { pages: 3, reached: 3, links: 1, dated: 0, undated: 3, oldest: null, newest: null }
   assert.equal(doneText(fake.investigation, summary), '3 pages (3 reached) and 1 link. None of the pages has a date.')
 
   const allDated = { ...summary, dated: 3, undated: 0, oldest: new Date('2026-10-01T12:00:00Z'), newest: new Date('2026-10-12T12:00:00Z') }
-  assert.equal(doneText(fake.investigation, allDated), '3 pages (3 reached) and 1 link. Dated from 1 Oct 2026 to 12 Oct 2026.')
+  assert.equal(doneText(fake.investigation, allDated), '3 pages (3 reached) and 1 link. Dated from 1 Oct 2026 (marked “earliest found”) to 12 Oct 2026.')
 
   const oneUndated = { ...allDated, dated: 2, undated: 1 }
-  assert.equal(doneText(fake.investigation, oneUndated), '3 pages (3 reached) and 1 link. Dated from 1 Oct 2026 to 12 Oct 2026; 1 page has no date.')
+  assert.equal(doneText(fake.investigation, oneUndated), '3 pages (3 reached) and 1 link. Dated from 1 Oct 2026 (marked “earliest found”) to 12 Oct 2026; 1 page has no date.')
+  // Every date on one day (here one dated page): no "from 12 Oct 2026 to 12 Oct 2026"
+  const oneDay = { ...summary, dated: 1, undated: 2, oldest: new Date('2026-10-12T09:00:00Z'), newest: new Date('2026-10-12T09:00:00Z') }
+  assert.equal(doneText(fake.investigation, oneDay), '3 pages (3 reached) and 1 link. Dated 12 Oct 2026 (marked “earliest found”); 2 pages have no date.')
 })
 
 test('a crawl the cap or the time limit cut short says how much it left', () => {
