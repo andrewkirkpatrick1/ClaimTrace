@@ -4,9 +4,9 @@ ClaimTrace follows the links an article cites to show where its claims come from
 
 Give it a news article, and it finds the pages that article links to as sources, then the pages *those* link to, and lays the trail out by publication date. Every connection is a real hyperlink on the page, not a guess.
 
-> **Status: Milestones 1–7 of 10 done.** ClaimTrace runs as a web page (`npm run serve`): paste an article's address, pick how far to follow its links, watch the crawl's progress, and explore the trail as an interactive graph. Each investigation is saved and has its own address, which reopens it without crawling again. Underneath is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch), with results saved as JSON or in a SQLite database (see [Roadmap](#roadmap)).
+> **Status: Milestones 1–8 of 10 done.** ClaimTrace runs as a web page (`npm run serve`): paste an article's address, pick how far to follow its links, watch the crawl's progress, and explore the trail as an interactive graph. Click a page for its date and where that came from, its links in and out, and its Wayback Machine history; click an arrow for the sentence it was in; the page with the oldest date is marked "earliest found" (never "origin"). Each investigation is saved and has its own address, which reopens it without crawling again. Underneath is a command-line tool that reads an article, lists its source links, and crawls those links up to two levels deep, keeping every page it finds (including the ones it couldn't or wouldn't fetch), with results saved as JSON or in a SQLite database (see [Roadmap](#roadmap)).
 
-![The ClaimTrace page: the form to start an investigation, and under it the made-up example drawn as a graph, with the start article on the right, its sources further left by date, and pages with no date in a row underneath](docs/images/graph-page.png)
+![The ClaimTrace page: the form to start an investigation, and under it the made-up example drawn as a graph, with the start article on the right, its sources further left by date, the oldest marked "earliest found", pages with no date in a row underneath, and the details panel beside the graph showing that oldest page: its date and where it came from, what "earliest found" does and doesn't mean, its Wayback Machine link and the page that links to it](docs/images/graph-page.png)
 
 *The page, with the form at the top and the made-up example (`/?demo`) drawn below it. Older pages are further left; pages with no date sit in their own row; hollow pages couldn't be used. A real investigation is drawn the same way.*
 
@@ -50,7 +50,7 @@ With `--depth 2`, ClaimTrace also **crawls**: it reads every source the article 
 
 The same crawls can be started over HTTP: `npm run serve` starts a web API that takes a url, crawls it in the background, and answers with the result as JSON ([API](#api), [Running the server](#running-the-server)).
 
-The same server sends **the page** at http://127.0.0.1:3000. Paste an article's address, pick 1 or 2 steps, and press Trace it: the page shows the crawl's progress ("Fetched 8 of 19 pages found so far · 14 s"), then draws the trail ([Following an investigation](#following-an-investigation)). The graph has older pages further left, pages with no date in a row of their own, and greyed-out pages for the ones that couldn't be used. It can be zoomed and dragged, and clicking a page or an arrow shows its details ([Laying out the graph](#laying-out-the-graph), [Zooming and selecting](#zooming-and-selecting)). Each investigation has its own address (`/?investigation=7`) that reopens it without crawling, and `/?demo` draws a made-up example ([The graph page's data](#the-graph-pages-data)).
+The same server sends **the page** at http://127.0.0.1:3000. Paste an article's address, pick 1 or 2 steps, and press Trace it: the page shows the crawl's progress ("Fetched 8 of 19 pages found so far · 14 s"), then draws the trail ([Following an investigation](#following-an-investigation)). The graph has older pages further left, pages with no date in a row of their own, and greyed-out pages for the ones that couldn't be used. It can be zoomed and dragged, and pages can be labeled by site or by title. Clicking a page or an arrow opens its details in a panel beside the graph: a page's date and where it came from, its links in and out (each one selectable, so every arrow can be reached from the keyboard) and a link to its Wayback Machine history; an arrow's link text, marked in the sentence it was in. The page with the oldest date is marked "earliest found", and the page says what that does and doesn't mean ([Laying out the graph](#laying-out-the-graph), [Zooming and selecting](#zooming-and-selecting)). Each investigation has its own address (`/?investigation=7`) that reopens it without crawling, and `/?demo` draws a made-up example ([The graph page's data](#the-graph-pages-data)).
 
 ## Getting started
 
@@ -113,7 +113,7 @@ Tests use Node's built-in test runner (`node:test`), so there's nothing extra to
 - **The database** (`tests/db/`) uses temporary database files and in-memory databases, and checks every rule the tables enforce.
 - **The CLI** (`tests/cli.test.js`) runs the real command end to end, including `--file`, `--cache`, crawls, `--json`, and saving and showing investigations (a crawl saved in one run is shown by the next).
 - **The server** (`tests/server/`) answers real HTTP requests on a free port, with crawls held part way by a fake `getHtml` so tests can look at them running. The page's files are tested against a temp `public/` folder with a secret file beside it that no request may reach.
-- **The page** (`tests/public/`): the graph model and the page's address, API client, polling and message modules, imported straight from `public/` (the API client against a fake `fetch`, and once against the real API server), and a check that the made-up investigation has the real models' fields and could have come from a real crawl. The parts only a browser can run (`app.js`, the drawing) are checked in a browser. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
+- **The page** (`tests/public/`): the graph model (including which page is earliest found, and the tag's room in the layout), the details panel's contents (a page's links, the Wayback address, the link's words in its sentence) and the page's address, API client, polling and message modules, imported straight from `public/` (the API client against a fake `fetch`, and once against the real API server), and a check that the made-up investigation has the real models' fields and could have come from a real crawl. The parts only a browser can run (`app.js`, the drawing) are checked in a browser. `tests/serve.test.js` runs `npm run serve`'s program in a child process, to check what only the whole program does: its settings, the startup sweep, and stopping on Ctrl+C or SIGTERM.
 
 The cache and database tests use a temporary folder (via `CLAIMTRACE_CACHE_DIR` and `CLAIMTRACE_DB`), so your own `.cache/` and `data/` are never changed.
 
@@ -139,7 +139,7 @@ The project plan left these choices open. For each one: what was picked, what el
 
 **Visitors set only the url and the depth; the server listens on `127.0.0.1` by default** (Milestone 5). The page cap and time limit are the same for everyone, so no request can ask for a huge crawl. Listening only on this computer's own address keeps the server private on a laptop, because it doesn't yet refuse urls that lead to private networks (see [Known limitations](#known-limitations)); a host sets `HOST=0.0.0.0`.
 
-**Plain JavaScript for the page, with no build step** (Milestone 6), rather than a framework like React. It's one page with very little to keep track of (what's selected, and the zoom), and the browser runs its files exactly as they're written, as ES modules. Nothing has to be compiled before it runs, and every line can be followed in the browser's developer tools. React would have brought a build tool (Vite, say), JSX and its own way of handling state, all to learn on top of the graph itself. If Milestone 8's side panel makes the page's state hard to manage, that's the point to look at a framework again ([The page's files](#the-pages-files)).
+**Plain JavaScript for the page, with no build step** (Milestone 6), rather than a framework like React. It's one page with very little to keep track of (what's selected, and the zoom), and the browser runs its files exactly as they're written, as ES modules. Nothing has to be compiled before it runs, and every line can be followed in the browser's developer tools. React would have brought a build tool (Vite, say), JSX and its own way of handling state, all to learn on top of the graph itself. Milestone 8's side panel was the point to look again, and plain JavaScript still held: the state is what's selected, how it was selected, and the label choice, each changed in one function ([The page's files](#the-pages-files)).
 
 **D3 for the graph** (Milestone 6), after comparing it with Cytoscape.js and vis-network. The deciding requirement was laying pages out by date, older further along the trail. With D3 that's one rule: each page's x is fixed at its date, and d3-force only decides up and down. Cytoscape.js and vis-network have zoom, click and arrows built in, but their force layouts can't tie a page's position to its date without writing our own layout or adding an extension. D3 is also the smallest download of the three (92 KB gzipped, against 139 KB for Cytoscape.js and 156 KB for vis-network, measured from npm in November 2026), and the milestone's aim was to learn how a force-directed layout works, which D3 makes you set up yourself. The cost is more code of our own: the drawing, zooming and clicking are written out in `public/graph/`. It's installed from npm and sent by our own server, not loaded from a CDN, so the version is locked in `package-lock.json` and visitors' browsers contact nobody else ([Laying out the graph](#laying-out-the-graph)).
 
@@ -150,6 +150,14 @@ The project plan left these choices open. For each one: what was picked, what el
 **Each investigation's address is `/?investigation=7`** (Milestone 7), rather than `/investigations/7`. The server already sends the page for `/` whatever the query string says, so this needed no new route; a path of its own would need the server to send `index.html` for every `/investigations/<id>`. The page moves there with `history.pushState`, so Back works and nothing reloads.
 
 **Drawn once, when the crawl is done** (Milestone 7), rather than growing as pages arrive. A crawl's pages are only saved when it finishes, so there's nothing to draw before then, and a graph that rearranges itself every second would be hard to follow. Until then the page shows a progress line.
+
+**"Earliest found" is the oldest day, every page on it marked, and never called the origin** (Milestone 8). Pages are compared by their date's day (UTC), not to the second: dates are shown as days, and many pages only give a day (stored as midnight), so comparing times would let a midnight beat a page from the same day for a reason nobody can see. On a tie every page on that day is marked, since picking one would be arbitrary. The words say only what's known: the oldest date among the pages this trail reached, going by each page's own date; an older page may exist that none of these link to, and the pages with no date (counted in the panel) could be older. The other options were marking the single oldest timestamp, or leaving undated pages out of the explanation; both would claim more than ClaimTrace knows ([Laying out the graph](#laying-out-the-graph)).
+
+**Keyboard focus follows how something was selected** (Milestone 8). A click in the graph leaves focus where it is, so a mouse user isn't pulled away from the graph; Enter on a page or a button in the panel moves focus to the panel's heading, which a screen reader then reads; Escape or × puts it back on the page in the graph. The simpler options both fail someone: always moving focus jumps a mouse user's page about, and never moving it leaves a keyboard user stranded when the panel button they pressed is replaced. The panel's buttons share one click listener on the panel (event delegation), so a panel redrawn on every selection never has to wire its buttons up again ([Zooming and selecting](#zooming-and-selecting)).
+
+**The panel sits beside the graph only from 1200 px wide** (Milestone 8), below it on narrower screens. The planned 900 px turned out too narrow in the browser: the drawing scales with its width, labels included, and next to a 340 px panel in a 1024 px window the graph's 11 px labels came out about 7 px. A panel that slides over the graph was the other option; it would hide part of the graph while reading about it.
+
+**Labels can be switched between site and title** (Milestone 8), rather than changing them to titles for good. A real CNN crawl had seven pages all labeled "Energy.gov", but titles cut to 22 characters often look alike too ("Old Mill Bridge close…", "Old Mill Bridge: 2026…"), and sites show at a glance where the trail goes. A switch keeps both, and since a label is cut to the same length either way, switching moves nothing.
 
 **Still to decide:** where to host it (Milestone 10). The host has to allow outbound requests and background work, and keep a disk across restarts for SQLite.
 
@@ -787,7 +795,8 @@ Its 16 pages are chosen so the graph has every case to show: each fetch status (
 
 - `toGraph({ pages, links })` gives one **node** per page (keyed by its url; the start page is `pages[0]`) and one **edge** per link. A page with no title is labeled by its url, and one with no site name by its host name, but its `title` stays `null` so the page can say so. A date that's missing or can't be read is `null`, never guessed, and then it has no date source. `reached` is false for pages that weren't downloaded, which the graph greys out; it follows the same rule as `wasFetched` in `src/models/page.js`, and a test checks the two agree for every status. A link to a url that isn't one of the pages throws, since the API never sends one.
 - `dateExtent(nodes)` is the oldest and newest date, which the date axis has to cover (widened by a day each side if there's only one date), or `null` when no page has a date.
-- `summarize(graph)` counts what the status line shows: "16 pages (10 reached) and 17 links. Dated from 2 May 2019 to 12 Oct 2026; 9 pages have no date."
+- `summarize(graph)` counts what the status line shows: "16 pages (10 reached) and 17 links. Dated from 2 May 2019 (marked “earliest found”) to 12 Oct 2026; 9 pages have no date."
+- `earliestFound(nodes)` is the page (or pages, on a tie) with the oldest date, by day, with how many pages have a date and how many could be older ([Laying out the graph](#laying-out-the-graph)). `pageLabel(node, mode)` is what's written under a page: its site, or its title.
 
 ### Laying out the graph
 
@@ -876,7 +885,7 @@ A real run, as the page showed it (CNN's Hurricane Isaias live blog, depth 2):
 3.2 s   Fetched 6 of 16 pages found so far · 3 s
 8.3 s   Fetched 11 of 16 pages found so far · 8 s
 13.3 s  Fetched 15 of 16 pages found so far · 13 s
-14.3 s  22 pages (14 reached) and 21 links. Dated from 8 Jul 2011 to 9 Oct 2026; 13 pages have no date.
+14.3 s  22 pages (14 reached) and 21 links. Dated from 8 Jul 2011 (marked “earliest found”) to 9 Oct 2026; 13 pages have no date.
 ```
 
 | File | What it does |
@@ -988,7 +997,7 @@ A good request comes back as `{ ok: true, request: { url, depth } }`, with the u
 ClaimTrace doesn't pretend to be a browser. Every request identifies itself:
 
 ```
-User-Agent: ClaimTraceBot/0.7.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
+User-Agent: ClaimTraceBot/0.8.0 (+https://github.com/andrewkirkpatrick1/ClaimTrace)
 ```
 
 The version comes from `package.json`, and the link from its `homepage` field (left out until that's set), so site owners can see what's visiting and where to read about it. It's also the name robots.txt rules are matched against (see [robots.txt](#robotstxt)). The trade-off is that some sites block anything that isn't a browser. Those pages are reported as failed, which is the honest result.
@@ -1043,9 +1052,9 @@ src/
     └── serverLog.js       the server's log lines
 public/                    the graph page (plain files, no build step)
 ├── index.html, app.js, style.css
-├── graph/graphModel.js   pages and links -> nodes and edges, the date range (no page elements or D3)
-├── graph/layout.js       where each page, arrow, axis tick and the "date unknown" row go (D3 passed in)
-├── graph/draw.js         draws a layout as SVG, zoomable and clickable
+├── graph/graphModel.js   pages and links -> nodes and edges, the date range, the earliest found, labels (no page elements or D3)
+├── graph/layout.js       where each page, arrow, axis tick, "earliest found" tag and the "date unknown" row go (D3 passed in)
+├── graph/draw.js         draws a layout as SVG, zoomable and clickable, with switchable labels
 ├── graph/details.js      what the details panel shows, the Wayback address, and what a selection highlights
 ├── graph/zoom.js         which mouse and touch events zoom and pan
 ├── investigation/address.js    what to show for the page's address, and each investigation's own address
@@ -1113,7 +1122,7 @@ ClaimTrace v1 is built in ten milestones, each ending in something that can be r
 | 5 | API: start an investigation, get its graph as JSON | ✅ Done |
 | 6 | Draw an interactive graph from sample data | ✅ Done |
 | 7 | Connect front end and back end, with live progress | ✅ Done |
-| 8 | Inspect panel, link context, "earliest found" marker | Planned |
+| 8 | Inspect panel, link context, "earliest found" marker | ✅ Done |
 | 9 | Harden: clear errors for bad urls, blocked sites, empty results; tests | Planned (tests started) |
 | 10 | Deploy with demo investigations | Planned |
 

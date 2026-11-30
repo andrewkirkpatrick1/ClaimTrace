@@ -231,12 +231,14 @@ classDiagram
             <<entry point>>
             -DEMO_DATA_URL: /demo/fake-investigation.json
             -selection: page, link or null
+            -labelMode: site or title
             -showView(address)
             -followInvestigation(id)
             -submitForm(event)
             -showResult(answer)
-            -select(selection)
+            -select(selection, how)
             -showDetails(details)
+            -revealPanel()
         }
         class graphModel["graph/graphModel.js"] {
             <<module>>
@@ -244,27 +246,35 @@ classDiagram
             +toGraph(pages, links) nodes, edges
             +dateExtent(nodes) [oldest, newest] | null
             +summarize(graph) counts
+            +earliestFound(nodes) ids, date, dated, undated | null
+            +pageLabel(node, mode) String
             +formatDate(date) String
         }
         class layout["graph/layout.js"] {
             <<module>>
-            +SIZE, LANE_LABEL_ROOM
+            +SIZE, LANE_LABEL_ROOM, TAG_ROOM
             +computeLayout(graph, d3) Layout
+            +earliestRingRadius(node) Number
             +dateScale(d3, extent, range) x(date)
             +axisTicks(scale) Tick[]
             +arrowEnds(source, target)
         }
         class draw["graph/draw.js"] {
             <<module>>
-            +drawGraph(svg, layout, d3, onSelect) Drawing
+            +drawGraph(svg, layout, d3, onSelect, labelMode) Drawing
             +showSelection(selection)
+            +setLabels(mode)
+            +focusPage(id)
             +zoomBy(factor) / resetZoom()
         }
         class details["graph/details.js"] {
             <<module>>
-            +selectionDetails(graph, selection) heading, rows | null
+            +selectionDetails(graph, selection) heading, rows, links | null
             +selectionScope(edges, selection) pages, links
+            +earliestFoundText(earliest) String
+            +sentenceParts(sentence, linkText) before, link, after | null
             +safeHref(url) url | null
+            +waybackUrl(url) url | null
         }
         class zoom["graph/zoom.js"] {
             <<module>>
@@ -347,7 +357,7 @@ classDiagram
     staticFiles ..> httpJson : HttpError (404)
     app ..> graphModel : toGraph, summarize
     app ..> layout : computeLayout
-    app ..> draw : drawGraph, onSelect
+    app ..> draw : drawGraph, onSelect, setLabels, focusPage
     app ..> details : selectionDetails
     app ..> messages : progressText, doneText, failureText
     app ..> address : readAddress, investigationAddress
@@ -356,11 +366,12 @@ classDiagram
     messages ..> graphModel : formatDate
     messages ..> details : STATUS_TEXT
     apiClient ..> api : POST and GET /api/investigations
-    layout ..> graphModel : dateExtent
+    layout ..> graphModel : dateExtent, earliestFound
     draw ..> details : selectionScope
     draw ..> zoom : shouldZoom
-    draw ..> layout : LANE_LABEL_ROOM
-    details ..> graphModel : formatDate
+    draw ..> layout : LANE_LABEL_ROOM, earliestRingRadius
+    draw ..> graphModel : pageLabel, formatDate
+    details ..> graphModel : formatDate, earliestFound
     staticFiles ..> app : sends public/
 
     crawlRunner ..> crawler : one crawl at a time
