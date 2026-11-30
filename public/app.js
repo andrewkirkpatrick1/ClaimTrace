@@ -29,6 +29,9 @@ const formMessage = document.querySelector('#form-message')
 const result = document.querySelector('#result')
 const graphElement = document.querySelector('#graph')
 const detailsElement = document.querySelector('#details')
+const detailsHeading = document.querySelector('#details-heading')
+const detailsClose = document.querySelector('#details-close')
+const detailsBody = document.querySelector('#details-body')
 
 // What's on the page now. Only showView, showResult and select change these.
 let graph = null //     the drawn investigation's nodes and edges, or null
@@ -200,7 +203,7 @@ async function loadDemo () {
 showResult(answer, prefix)
 Functionality: Draws a finished investigation ({ investigation,
   pages, links }, as the API returns it), with its summary in the
-  status line after prefix, and an empty details box.
+  status line after prefix, and an empty details panel.
 *************************************************************/
 function showResult (answer, prefix = '') {
   if (typeof d3 === 'undefined') {
@@ -223,53 +226,153 @@ function hideResult () {
   selection = null
 }
 
-// Every change to the selection goes through here, which shows it in the graph
-// and in the details box
-function select (next) {
+/*************************************************************
+select(next, how)
+Functionality: Every change to the selection goes through here. It
+  shows the selection in the graph and in the details panel, then
+  decides where keyboard focus goes, from how it was made:
+
+    'pointer'   a click or tap in the graph. Focus stays where it is
+                (moving it would pull a mouse user away from the
+                graph). On a narrow screen, where the panel is under
+                the graph, it's scrolled into view if it's out of sight.
+    'keyboard'  Enter or Space on a page, or Escape
+    'panel'     a button in the panel (a page or link it names, ×)
+
+  From the keyboard or the panel, selecting something moves focus to
+  the panel's heading: a screen reader reads the new heading out, and
+  the panel button just pressed is gone once the panel is redrawn, so
+  focus has to be put somewhere on purpose. Clearing the selection
+  puts focus back on the page in the graph that was selected (for a
+  link, the page it's on), so the visitor carries on from there.
+
+IN:  next - { type: 'page', id }, { type: 'link', id } or null
+     how  - 'pointer', 'keyboard' or 'panel'
+*************************************************************/
+function select (next, how = 'pointer') {
   if (!drawing) return
+  const previous = selection
   selection = next
   drawing.showSelection(selection)
   showDetails(selectionDetails(graph, selection))
+
+  if (how === 'pointer') {
+    if (selection) revealPanel()
+  } else if (selection) {
+    detailsHeading.focus()
+  } else if (previous) {
+    drawing.focusPage(pageOf(previous))
+  }
+}
+
+// The page a selection belongs to: the page itself, or the page a link is on
+function pageOf (chosen) {
+  if (chosen.type === 'page') return chosen.id
+  return graph.edges.find(edge => edge.id === chosen.id)?.source
+}
+
+// After a tap, scrolls the panel into view if less than about 100 px of it
+// shows. Only happens on a narrow screen: beside the graph, the panel's top is
+// always in view. Smooth, unless the visitor asked their system for less motion.
+function revealPanel () {
+  if (detailsElement.getBoundingClientRect().top < window.innerHeight - 100) return
+  const lessMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  detailsElement.scrollIntoView({ block: 'start', behavior: lessMotion ? 'auto' : 'smooth' })
 }
 
 /*************************************************************
 showDetails(details)
-Functionality: Fills the details box with a heading and a list of
-  label / value rows (from selectionDetails), or the hint when nothing
-  is selected. Everything is set with textContent, never as HTML:
-  titles and sentences come from crawled pages, and a page could put
-  HTML (even a script) in its title.
+Functionality: Fills the details panel from selectionDetails: the
+  heading, the label / value rows, and for a page its links out and
+  in. With nothing selected, the hint, and no × button.
+
+  A row's value is shown as:
+    href    a link, opening in a new tab
+    select  a button that selects that page (From, To)
+    parts   the sentence, with the link's own words in <mark>
+    else    plain text
+
+  Everything is set as text, never as HTML (textContent, or strings
+  given to append, which become text nodes): titles, link text and
+  sentences come from crawled pages, and a page could put HTML, even
+  a script, in its title.
+
+  The buttons get no click handler of their own: they carry what they
+  select in data-select-type / data-select-id, and one listener on
+  the panel (set up once, at the bottom of this file) handles them all.
 *************************************************************/
 function showDetails (details) {
+  detailsClose.hidden = !details
   if (!details) {
-    const hint = document.createElement('p')
-    hint.className = 'details-empty'
-    hint.textContent = 'Click a page or an arrow in the graph to see its details here.'
-    detailsElement.replaceChildren(hint)
+    detailsHeading.textContent = 'Details'
+    detailsBody.replaceChildren(textElement('p', 'Click a page or an arrow in the graph to see its details here.', 'details-empty'))
     return
   }
 
-  const heading = document.createElement('h2')
-  heading.textContent = details.heading
+  detailsHeading.textContent = details.heading
   const list = document.createElement('dl')
-  for (const row of details.rows) {
-    const label = document.createElement('dt')
-    label.textContent = row.label
-    const value = document.createElement('dd')
-    if (row.href) {
-      const link = document.createElement('a')
-      link.href = row.href
-      link.textContent = row.value
-      // A new tab, and the opened page gets no handle back to this one
-      link.target = '_blank'
-      link.rel = 'noopener noreferrer'
-      value.append(link)
-    } else {
-      value.textContent = row.value
-    }
-    list.append(label, value)
+  for (const row of details.rows) list.append(textElement('dt', row.label), rowValue(row))
+
+  const parts = [list]
+  if (details.linksOut) {
+    parts.push(...linkList('Links to', details.linksOut), ...linkList('Linked from', details.linksIn))
   }
-  detailsElement.replaceChildren(heading, list)
+  detailsBody.replaceChildren(...parts)
+}
+
+function rowValue (row) {
+  const value = document.createElement('dd')
+  if (row.href) {
+    const link = textElement('a', row.value)
+    link.href = row.href
+    // A new tab, and the opened page gets no handle back to this one
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    value.append(link)
+  } else if (row.select) {
+    value.append(selectButton([row.value], row.select, 'details-jump'))
+  } else if (row.parts) {
+    value.append(row.parts.before, textElement('mark', row.parts.link), row.parts.after)
+  } else {
+    value.textContent = row.value
+  }
+  return value
+}
+
+// A heading with the count, then a button per link (the page at its other end,
+// and the link's words), or "None" when there are none
+function linkList (title, links) {
+  const heading = textElement('h3', `${title} (${links.length})`)
+  if (links.length === 0) return [heading, textElement('p', 'None in this investigation.', 'link-list-none')]
+
+  const list = document.createElement('ul')
+  list.className = 'link-list'
+  for (const link of links) {
+    const content = [textElement('span', link.label, 'link-page'), textElement('span', `“${link.linkText}”`, 'link-words')]
+    const item = document.createElement('li')
+    item.append(selectButton(content, { type: 'link', id: link.linkId }))
+    list.append(item)
+  }
+  return [heading, list]
+}
+
+// A button that selects chosen ({ type, id }) when pressed, holding content
+function selectButton (content, chosen, className = '') {
+  const button = document.createElement('button')
+  button.type = 'button'
+  if (className) button.className = className
+  button.dataset.selectType = chosen.type
+  button.dataset.selectId = chosen.id
+  button.append(...content)
+  return button
+}
+
+// An element holding text (never HTML)
+function textElement (tag, text, className = '') {
+  const element = document.createElement(tag)
+  if (className) element.className = className
+  element.textContent = text
+  return element
 }
 
 /*************************************************************
@@ -315,7 +418,16 @@ document.querySelector('#zoom-in').addEventListener('click', () => drawing?.zoom
 document.querySelector('#zoom-out').addEventListener('click', () => drawing?.zoomBy(1 / ZOOM_LIMITS.step))
 document.querySelector('#zoom-reset').addEventListener('click', () => drawing?.resetZoom())
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && selection) select(null)
+  if (event.key === 'Escape' && selection) select(null, 'keyboard')
+})
+detailsClose.addEventListener('click', () => select(null, 'panel'))
+// One listener for every button the panel draws, now and later (event
+// delegation): a click on a button, or on the text inside it, bubbles up to the
+// panel, and closest() finds the button it was in
+detailsBody.addEventListener('click', event => {
+  const button = event.target.closest('button[data-select-type]')
+  if (!button) return
+  select({ type: button.dataset.selectType, id: button.dataset.selectId }, 'panel')
 })
 // Back and Forward change the address without loading the page: show what it says now
 window.addEventListener('popstate', () => showView(readAddress(location.search)))

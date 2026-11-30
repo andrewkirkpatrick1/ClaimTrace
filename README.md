@@ -772,10 +772,10 @@ flowchart LR
     L --> D["drawGraph<br/>SVG, zoom, clicks<br/>(draw.js)"]
     D -- "click / Enter / Escape" --> S["select(selection)<br/>(app.js)"]
     S --> H["showSelection<br/>highlight in the graph"]
-    S --> B["selectionDetails<br/>the details box<br/>(details.js)"]
+    S --> B["selectionDetails<br/>the details panel<br/>(details.js)"]
 ```
 
-`public/app.js` runs it: it reads the address, follows the investigation until it's done (or loads the example), turns it into nodes and edges, works out where everything goes, and draws it. The drawing doesn't keep the selection itself; it tells `app.js` what was clicked, and `app.js`'s `select()` is the one place the selection changes, showing it in the graph and in the details box. Everything except the drawing and `app.js` itself is plain functions tested in Node (`tests/public/`).
+`public/app.js` runs it: it reads the address, follows the investigation until it's done (or loads the example), turns it into nodes and edges, works out where everything goes, and draws it. The drawing doesn't keep the selection itself; it tells `app.js` what was clicked, and `app.js`'s `select()` is the one place the selection changes, showing it in the graph and in the details panel, and moving keyboard focus. Everything except the drawing and `app.js` itself is plain functions tested in Node (`tests/public/`).
 
 ### The graph page's data
 
@@ -812,18 +812,30 @@ The tests check each dated page is exactly at its date and older pages are furth
 - A plain mouse wheel scrolls the page as usual. D3 zooms on every wheel turn by default, so someone scrolling down the page would get stuck zooming the graph instead. Only Ctrl or ⌘ with the wheel zooms, which is also what a trackpad pinch sends.
 - Double-click zoom is turned off, since clicking selects.
 
-**Selecting.** Click a page or an arrow, or Tab to a page and press Enter or Space. What's selected is highlighted, along with the pages and links next to it, and everything else fades back. Clicking the background or pressing Escape clears it. Dragging doesn't select or clear anything (`d3.zoom` swallows the click that ends a drag). Each arrow has a wide invisible line on top that takes its clicks, since the visible line is too thin to hit.
+**Selecting.** Click a page or an arrow, or Tab to a page and press Enter or Space. What's selected is highlighted, along with the pages and links next to it, and everything else fades back. Clicking the background, pressing Escape or the panel's **×** clears it. Dragging doesn't select or clear anything (`d3.zoom` swallows the click that ends a drag). Each arrow has a wide invisible line on top that takes its clicks, since the visible line is too thin to hit.
 
-**The details box** under the graph shows what's selected (`public/graph/details.js`):
+**The details panel** shows what's selected (`public/graph/details.js` decides what it says, `app.js` builds it). From 1200 px wide it sits beside the graph and stays in view while the page scrolls, scrolling on its own when it's taller than the window; on a narrower screen it's under the graph. Not beside it sooner: the drawing scales with its width, labels too, and next to a 340 px panel in a 1024 px window the graph's 11 px labels would come out about 7 px.
 
 | Selected | Shows |
 |---|---|
-| a page | title (or "No title found"), site, date with where it came from (or "Unknown"), status, and for a page that couldn't be used the crawler's reason, how far from the start it is, how many links it has here in and out, and its address |
-| a link | the pages it's from and to, its link text and the sentence around it |
+| a page | title (or "No title found"), site, date with where it came from (or "Unknown"), whether it's the earliest found (and what that does and doesn't mean), status, and for a page that couldn't be used the crawler's reason, how far from the start it is, its address, a link to its history on the Wayback Machine, and two lists: **Links to** and **Linked from**, each link a button showing the page at its other end and the link's words |
+| a link | the pages it's from and to (each a button that selects that page), whether both are on one site, its link text, and the sentence around it with the link's own words marked |
 
-Titles, link text and sentences come from crawled pages, which could put HTML or even a script in a title, so they're always set as text (`textContent`), never as HTML. An address is only made a link if it's `http` or `https` (a `javascript:` address would run code when clicked), and it opens in a new tab without giving that page a handle back to this one (`rel="noopener noreferrer"`). Milestone 8 turns this box into the full side panel.
+So everything is reachable from the keyboard, arrows included: a page's lists lead to its links, and a link's From and To lead to pages. Where keyboard focus goes depends on how something was selected:
 
-`app.js` holds the one piece of state on the page, what's selected, and every change goes through one function that shows it in the graph and the details box. The tests cover the details rows, what a selection highlights, which addresses become links, and which mouse and touch events zoom.
+| Selected by | Focus |
+|---|---|
+| a click or tap in the graph | stays where it is (moving it would pull a mouse user away from the graph); on a narrow screen the panel is scrolled into view if it's out of sight |
+| Enter or Space on a page, or a button in the panel | moves to the panel's heading, which a screen reader reads out. A panel button that was just pressed is gone once the panel is redrawn, so focus has to be put somewhere on purpose |
+| clearing it with Escape or × | goes back to the page in the graph that was selected (for a link, the page it's on) |
+
+The panel isn't a live region: with focus moving to its heading, a screen reader would otherwise read it twice. Its buttons have no click handlers of their own. Each carries what it selects in `data-select-type` / `data-select-id`, and one listener on the panel, set up once, handles them all: a click bubbles up from the button (or the text inside it) to the panel, and `closest()` finds the button. That's **event delegation**, and it means a panel redrawn on every selection never needs its buttons wired up again.
+
+The Wayback link (`https://web.archive.org/web/*/<address>`) only links: ClaimTrace never asks the archive anything, so it doesn't know whether any copies exist, and says so. It's offered for pages that couldn't be fetched too, since the archive may have what we couldn't get. The link's words are found in its sentence by an exact search, which works because the crawler picked that sentence as the one containing them exactly (both cleaned by the same `cleanText`); in the real CNN crawl all 21 links' words were found.
+
+Titles, link text and sentences come from crawled pages, which could put HTML or even a script in a title, so they're always set as text (`textContent`, or strings passed to `append`, which become text nodes), never as HTML. An address is only made a link if it's `http` or `https` (a `javascript:` address would run code when clicked), and it opens in a new tab without giving that page a handle back to this one (`rel="noopener noreferrer"`).
+
+`app.js` holds the page's state, and every change to the selection goes through one function, `select(next, how)`, which shows it in the graph and the panel and then moves focus as above. The tests cover the panel's rows and lists, the earliest-found choice, the Wayback address, the marked sentence, what a selection highlights, which addresses become links, and which mouse and touch events zoom.
 
 ### Following an investigation
 
@@ -1032,7 +1044,7 @@ public/                    the graph page (plain files, no build step)
 ├── graph/graphModel.js   pages and links -> nodes and edges, the date range (no page elements or D3)
 ├── graph/layout.js       where each page, arrow, axis tick and the "date unknown" row go (D3 passed in)
 ├── graph/draw.js         draws a layout as SVG, zoomable and clickable
-├── graph/details.js      what the details box shows, and what a selection highlights
+├── graph/details.js      what the details panel shows, the Wayback address, and what a selection highlights
 ├── graph/zoom.js         which mouse and touch events zoom and pan
 ├── investigation/address.js    what to show for the page's address, and each investigation's own address
 ├── investigation/apiClient.js  the page's two API requests, every outcome as one plain object
@@ -1082,7 +1094,8 @@ examples/articles.txt      sample articles
   - Labels can overlap in a crowded graph, and arrows can cross labels (they're outlined to stay readable). Zooming in separates them.
   - Each page is labeled with its site's name, which doesn't tell pages apart when many come from one site: a real crawl from a CNN live blog had seven pages all labeled "Energy.gov". Hovering or clicking shows the title.
   - Zooming makes everything bigger, labels included, rather than spreading the pages out at the same text size.
-  - Arrows can only be selected with a mouse or a finger; pages can also be reached with Tab. Milestone 8's side panel will list a page's links, which makes them reachable from the keyboard too.
+  - Arrows can't be reached with Tab in the graph itself (only pages can); from the keyboard they're reached through the panel, where a page lists its links.
+  - Below 1200 px the details panel is under the graph, so on a laptop-sized window or a phone selecting something means scrolling down to read it (a tap scrolls there; a keyboard selection moves focus there).
   - The server doesn't send a Content-Security-Policy header yet, which would tell browsers to run only the page's own scripts (Milestone 9).
 
 ## Roadmap

@@ -12,6 +12,7 @@
   --axis: #59636e;
   --lane: #f3f4f6; /*          the "date unknown" row */
   --selected: #b45309; /*      a selected link */
+  --mark: #fde68a; /*          the link's own words in its sentence */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -27,6 +28,7 @@
     --axis: #9198a1;
     --lane: #161b22;
     --selected: #f59e0b;
+    --mark: #5b4510;
   }
 }
 
@@ -39,7 +41,7 @@ body {
 }
 
 main {
-  max-width: 1100px;
+  max-width: 1280px; /* room for the graph and the details panel side by side */
   margin: 0 auto;
 }
 
@@ -167,10 +169,37 @@ main {
   background: var(--lane);
 }
 
-/* The graph */
+/* The graph and the details panel. One column (the panel under the graph)
+   until 1200px, two from there. Not sooner: the drawing scales with its width,
+   labels too, and beside a 340px panel in a 1024px window the graph is about
+   610px wide, which makes its 11px labels about 7px. :not([hidden]): a display
+   set here would otherwise override the hidden attribute, and show the box empty */
+
+.result:not([hidden]) {
+  display: grid;
+  gap: 1.5rem;
+  margin-top: 1.5rem;
+}
+
+@media (min-width: 1200px) {
+  .result:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr) 340px; /* minmax(0, …): the graph may shrink */
+    align-items: start;
+  }
+
+  /* Stays in view while the page scrolls, and scrolls on its own when it's
+     taller than the window (a page with many links) */
+  .details {
+    position: sticky;
+    top: 1rem;
+    box-sizing: border-box; /* the height limit includes its padding and border */
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+  }
+}
 
 .graph {
-  margin: 1.5rem 0 0;
+  margin: 0;
 }
 
 #graph {
@@ -253,18 +282,104 @@ main {
   fill: var(--selected);
 }
 
-/* The details of what's selected, under the graph */
+/* The details panel: what's selected */
 
 .details {
-  margin-top: 1.5rem;
   padding: 1rem;
   border: 1px solid var(--lane);
   border-radius: 8px;
 }
 
+.details-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
 .details h2 {
-  margin: 0 0 0.75rem;
+  margin: 0;
   font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+
+.details h3 {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+}
+
+#details-close {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--lane);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* A page named in the panel (From, To), which selects it: looks like a link,
+   since it takes you somewhere, but it's a button, since it changes the page */
+.details-jump {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--page);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The link's own words, inside its sentence */
+.details mark {
+  color: inherit;
+  background: var(--mark);
+  border-radius: 2px;
+}
+
+/* A page's links, in and out: each a button selecting that link */
+.link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link-list button {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.4rem 0.5rem;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--lane);
+  cursor: pointer;
+}
+
+.link-list button:hover {
+  background: var(--lane);
+}
+
+.link-list .link-page {
+  overflow-wrap: anywhere;
+}
+
+.link-list .link-words {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.link-list-none {
+  margin: 0;
+  color: var(--muted);
 }
 
 .details dl {

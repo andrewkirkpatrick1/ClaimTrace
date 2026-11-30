@@ -24,7 +24,7 @@ const RIVER_WATCH = 'https://riverwatch.example/2026/10/neighbors-warned-about-o
 
 const rowsOf = details => Object.fromEntries(details.rows.map(row => [row.label, row.value]))
 
-test('a selected page shows its title, site, date with its source, status, depth, links, address and archive', () => {
+test('a selected page shows its title, site, date with its source, status, depth, address and archive', () => {
   const details = selectionDetails(graph, { type: 'page', id: START })
   assert.equal(details.heading, 'Old Mill Bridge closes after inspectors find corroded beams')
   assert.deepEqual(rowsOf(details), {
@@ -32,7 +32,6 @@ test('a selected page shows its title, site, date with its source, status, depth
     Published: '12 Oct 2026 (from schema:datePublished)',
     Status: 'Read, article found',
     Depth: 'The start article',
-    Links: 'Links to 9 pages here; linked from 0 pages',
     Address: START,
     Archive: 'Its history on the Wayback Machine (archive.org; not checked by ClaimTrace)'
   })
@@ -49,7 +48,6 @@ test('a page that couldn\'t be used says so, with the crawler\'s reason, "No tit
     Status: 'Couldn\'t be fetched',
     Why: 'Response failed: 403 Forbidden',
     Depth: '1 link from the start article',
-    Links: 'Links to 0 pages here; linked from 1 page',
     Address: STATE_DOT,
     // The archive may have a page we couldn't fetch
     Archive: 'Its history on the Wayback Machine (archive.org; not checked by ClaimTrace)'
@@ -113,7 +111,10 @@ test('a page lists the links it makes and the links to it, each with the page at
   })))
   assert.deepEqual(details.linksIn.map(link => link.pageId), [START, RIVER_WATCH])
   assert.equal(details.linksOut.length, 2)
-  assert.equal(rowsOf(details).Links, 'Links to 2 pages here; linked from 2 pages')
+  // The start article links to 9 pages and nothing links to it
+  const start = selectionDetails(graph, { type: 'page', id: START })
+  assert.equal(start.linksOut.length, 9)
+  assert.deepEqual(start.linksIn, [])
 })
 
 test('the page with the oldest date says it is the earliest found, never the origin; other pages say nothing', () => {

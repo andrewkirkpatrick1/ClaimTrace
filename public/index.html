@@ -48,14 +48,15 @@
     </div>
     <p id="announcer" class="visually-hidden" role="status"></p>
 
-    <!-- The graph and the details box, shown once there's an investigation to draw -->
-    <div id="result" hidden>
+    <!-- The graph and the details panel, shown once there's an investigation to
+         draw. Side by side on a wide screen, the panel below on a narrow one -->
+    <div id="result" class="result" hidden>
     <figure class="graph">
       <div class="graph-controls">
         <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
         <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
         <button type="button" id="zoom-reset">Reset</button>
-        <span class="hint">Drag to move. Pinch, or Ctrl/⌘ + scroll, to zoom. Click a page or an arrow for its details.</span>
+        <span class="hint">Drag to move. Pinch, or Ctrl/⌘ + scroll, to zoom. Click a page or an arrow for its details (or Tab to a page and press Enter).</span>
       </div>
       <svg id="graph" role="group"></svg>
       <figcaption>
@@ -81,11 +82,20 @@
       </figcaption>
     </figure>
 
-    <!-- What's selected in the graph. aria-live: a screen reader reads it
-         out when it changes -->
-    <section id="details" class="details" aria-live="polite">
-      <p class="details-empty">Click a page or an arrow in the graph to see its details here.</p>
-    </section>
+    <!-- The details panel: what's selected in the graph. Not a live region:
+         a selection made from the keyboard moves focus to its heading, which
+         a screen reader reads out (a live region as well would read it twice).
+         tabindex="-1": the heading can be given focus by app.js, but Tab
+         doesn't stop on it -->
+    <aside id="details" class="details" aria-labelledby="details-heading">
+      <div class="details-header">
+        <h2 id="details-heading" tabindex="-1">Details</h2>
+        <button type="button" id="details-close" aria-label="Clear the selection" title="Clear the selection" hidden>×</button>
+      </div>
+      <div id="details-body">
+        <p class="details-empty">Click a page or an arrow in the graph to see its details here.</p>
+      </div>
+    </aside>
     </div>
   </main>
 </body>

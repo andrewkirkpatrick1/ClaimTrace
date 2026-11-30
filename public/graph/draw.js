@@ -28,12 +28,15 @@ Functionality: Replaces whatever svgElement holds with the drawing.
 
   Clicking (or Enter / Space on a focused page) calls onSelect with
   what was chosen: { type: 'page', id }, { type: 'link', id }, or null
-  for the background. drawGraph doesn't keep the selection itself:
-  app.js does, and calls showSelection to show it.
+  for the background, and how: 'pointer' (a click or tap) or
+  'keyboard'. app.js moves focus for a keyboard selection only.
+  drawGraph doesn't keep the selection itself: app.js does, and calls
+  showSelection to show it.
 
-IN:  onSelect - (selection) => void
+IN:  onSelect - (selection, how) => void
 OUT: {
        showSelection(selection) - highlights it, dims the rest
+       focusPage(id)            - gives that page keyboard focus
        zoomBy(factor)           - zooms around the middle (the buttons)
        resetZoom()              - back to the whole graph
      }
@@ -72,7 +75,7 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
   links.select('.link').attr('marker-end', 'url(#arrowhead)')
   links.on('click', (event, edge) => {
     event.stopPropagation() // or the background's click would clear it again
-    onSelect({ type: 'link', id: edge.id })
+    onSelect({ type: 'link', id: edge.id }, 'pointer')
   })
 
   const pages = viewport.append('g').attr('class', 'pages')
@@ -88,12 +91,12 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
     .attr('aria-label', node => `${node.label}, ${node.date ? formatDate(node.date) : 'date unknown'}`)
     .on('click', (event, node) => {
       event.stopPropagation()
-      onSelect({ type: 'page', id: node.id })
+      onSelect({ type: 'page', id: node.id }, 'pointer')
     })
     .on('keydown', (event, node) => {
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault() // Space would otherwise scroll the page
-      onSelect({ type: 'page', id: node.id })
+      onSelect({ type: 'page', id: node.id }, 'keyboard')
     })
 
   // The start page gets a ring around its circle
@@ -117,7 +120,7 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
 
   // Clicking anywhere else clears the selection. d3.zoom swallows the click
   // that ends a drag, so moving the graph around doesn't clear it.
-  svg.on('click', () => onSelect(null))
+  svg.on('click', () => onSelect(null, 'pointer'))
 
   // Zooming: drag to pan, pinch or Ctrl/Cmd + wheel to zoom (shouldZoom),
   // never past the drawing's edges. Double-click would zoom by default;
@@ -142,6 +145,9 @@ export function drawGraph (svgElement, layout, { d3, onSelect = () => {} }) {
         .attr('aria-pressed', node => String(isSelected(node)))
       links.classed('selected', edge => scope.links.has(edge.id))
       links.select('.link').attr('marker-end', edge => scope.links.has(edge.id) ? 'url(#arrowhead-selected)' : 'url(#arrowhead)')
+    },
+    focusPage (id) {
+      pages.filter(node => node.id === id).node()?.focus()
     },
     zoomBy (factor) {
       svg.call(zoom.scaleBy, factor)

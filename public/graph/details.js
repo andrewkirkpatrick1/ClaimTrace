@@ -39,9 +39,10 @@ OUT: null when nothing is selected, or the selection isn't in the
 
   A page:  Site, Published, Earliest found (only for the earliest
            pages), Status, Why (only for a page that couldn't be
-           used), Depth, Links, Address, Archive (when the address
-           is http or https)
-           and two lists, linksOut and linksIn, of the page's links,
+           used), Depth, Address, Archive (when the address is
+           http or https)
+           and two lists, linksOut and linksIn, of the page's links
+           (the panel shows them with their counts),
            each { linkId, pageId, label, linkText }: the link, the
            page at its other end, that page's label, and the link's
            text. In the order the crawl found them.
@@ -81,7 +82,6 @@ function pageDetails (node, nodes, edges) {
   if (!node.reached && node.error) rows.push({ label: 'Why', value: node.error })
   rows.push(
     { label: 'Depth', value: depthText(node.depth) },
-    { label: 'Links', value: `Links to ${count(linksOut.length, 'page')} here; linked from ${count(linksIn.length, 'page')}` },
     { label: 'Address', value: node.url, href: safeHref(node.url) }
   )
   // Also for pages that couldn't be used: the archive may have what we couldn't fetch
